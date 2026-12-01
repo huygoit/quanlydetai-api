@@ -409,15 +409,8 @@ export default class ProjectProposalsController {
       })
     }
 
-    // AC1: chỉ tạo khi có kỳ OPEN khớp cấp (suy từ QT)
+    // Gắn CFP nếu đang có kỳ OPEN khớp cấp; không bắt buộc phải có kỳ mới tạo được
     const active = await CallForProposalService.findActivePeriodForLevel(level, processTypeId)
-    if (!active) {
-      return response.unprocessableEntity({
-        success: false,
-        message:
-          'Hiện không có kỳ tiếp nhận hồ sơ đang mở cho cấp đề tài này. Vui lòng chờ Thông báo tuyển chọn được phát hành.',
-      })
-    }
 
     const code = await ProjectProposal.generateCode(payload.year)
     const summary = (payload.summary || payload.objectives).trim()
@@ -453,7 +446,7 @@ export default class ProjectProposalsController {
       attachmentUrl: payload.attachmentUrl ?? null,
       maxMembers: payload.maxMembers ?? 10,
       requireRegistrationFile: payload.requireRegistrationFile ?? false,
-      callForProposalId: active.callForProposal.id,
+      callForProposalId: active?.callForProposal.id ?? null,
       projectProcessTypeId: processTypeId,
       suitableLevels,
       status: 'DRAFT',
@@ -487,7 +480,7 @@ export default class ProjectProposalsController {
       return response.badRequest({ success: false, message: 'Lĩnh vực không thuộc danh mục.' })
     }
 
-    // Đổi loại quy trình / cấp → kiểm tra lại kỳ OPEN
+    // Đổi loại quy trình / cấp — gắn CFP nếu có kỳ OPEN, không chặn khi chưa có kỳ
     if (payload.projectProcessTypeId != null) {
       try {
         const resolved = await this.resolveProcessType(payload.projectProcessTypeId)
@@ -507,13 +500,7 @@ export default class ProjectProposalsController {
         proposal.level,
         proposal.projectProcessTypeId
       )
-      if (!active) {
-        return response.unprocessableEntity({
-          success: false,
-          message: 'Không có kỳ tiếp nhận đang mở cho cấp đề tài tương ứng.',
-        })
-      }
-      proposal.callForProposalId = active.callForProposal.id
+      proposal.callForProposalId = active?.callForProposal.id ?? null
     } else if (payload.suitableLevels) {
       const primary =
         (await ProjectProcessType.find(proposal.projectProcessTypeId))?.code || 'QT-I'
@@ -523,13 +510,7 @@ export default class ProjectProposalsController {
         payload.level,
         proposal.projectProcessTypeId
       )
-      if (!active) {
-        return response.unprocessableEntity({
-          success: false,
-          message: 'Không có kỳ tiếp nhận đang mở cho cấp đề tài mới.',
-        })
-      }
-      proposal.callForProposalId = active.callForProposal.id
+      proposal.callForProposalId = active?.callForProposal.id ?? proposal.callForProposalId
       proposal.level = payload.level
     }
 
@@ -587,17 +568,11 @@ export default class ProjectProposalsController {
       return response.unprocessableEntity({ success: false, message: readyErr })
     }
 
+    // Có kỳ OPEN thì gắn CFP + áp dụng cấu hình bỏ qua khoa; không có kỳ vẫn nộp bình thường
     const active = await CallForProposalService.findActivePeriodForLevel(
       proposal.level,
       proposal.projectProcessTypeId
     )
-    if (!active) {
-      return response.unprocessableEntity({
-        success: false,
-        message:
-          'Kỳ tiếp nhận hồ sơ đã hết hạn hoặc chưa mở. Bạn chỉ được xem hồ sơ, không gửi mới được.',
-      })
-    }
 
     const from = proposal.status
     // Backfill đơn vị nếu trống (user IAM chỉ có departmentId)
@@ -605,8 +580,10 @@ export default class ProjectProposalsController {
       const ownerUnit = await resolveUserUnitLabel(user)
       if (ownerUnit) proposal.ownerUnit = ownerUnit
     }
-    const boQuaKhoa = active.callForProposal.requireUnitReview === false
-    proposal.callForProposalId = active.callForProposal.id
+    const boQuaKhoa = active?.callForProposal.requireUnitReview === false
+    if (active) {
+      proposal.callForProposalId = active.callForProposal.id
+    }
     if (boQuaKhoa) {
       proposal.status = 'CHO_PKH'
       proposal.unitApproved = true
