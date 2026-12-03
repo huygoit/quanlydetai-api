@@ -19,6 +19,7 @@ import AuditLogService from '#services/audit_log_service'
 import PermissionService from '#services/permission_service'
 import EmailLogService from '#services/email_log_service'
 import { findContractTemplateFilePath } from '#utils/contract_template_storage'
+import { isGoogleDriveUrl } from '#utils/google_drive_url'
 import {
   buildPublicGeneratedContractUrl,
   mergeDocxTemplate,
@@ -2161,17 +2162,67 @@ export default class ProjectFinalService {
         const r = (item || {}) as Record<string, unknown>
         const name = String(r.name || r.title || '').trim()
         if (!name) return null
+        // Nhiều file minh chứng; giữ fileUrl = file đầu để tương thích bản cũ
+        let files = parseFiles(r.files ?? [], {
+          required: false,
+          maxEach: FILE_LIMIT.summary,
+        })
+        let fileUrl = String(r.fileUrl || r.file_url || '').trim() || null
+        const fileNameLegacy = String(r.fileName || r.file_name || name).trim()
+        if (!files.length && fileUrl) {
+          files = [{ fileName: fileNameLegacy || 'tep', fileUrl, fileSize: null }]
+        }
+        if (!fileUrl && files[0]) fileUrl = files[0].fileUrl
         return {
           name,
-          fileUrl: String(r.fileUrl || r.file_url || '').trim() || null,
+          fileUrl,
           link: String(r.link || '').trim() || null,
+          files,
         } as FinalProduct
       })
       .filter((x): x is FinalProduct => !!x)
 
+    // URL minh chứng chỉ Google Drive — chặn link độc hại
+    if (row.products.some((p) => p.link && !isGoogleDriveUrl(p.link))) {
+      throw new Error('INVALID_EVIDENCE_URL')
+    }
+
+    const rawEvidences = Array.isArray(body.evidences) ? body.evidences : []
+    const evidences = rawEvidences.map((ev) => {
+      const r = (ev || {}) as Record<string, unknown>
+      const link = String(r.link || '').trim() || null
+      if (link && !isGoogleDriveUrl(link)) throw new Error('INVALID_EVIDENCE_URL')
+      let files = parseFiles(r.files ?? [], {
+        required: false,
+        maxEach: FILE_LIMIT.summary,
+      })
+      let fileUrl = String(r.fileUrl || r.file_url || '').trim() || null
+      const fileName = String(r.fileName || r.file_name || '').trim() || null
+      if (!files.length && fileUrl) {
+        files = [
+          {
+            fileName: fileName || 'tep',
+            fileUrl,
+            fileSize: null,
+          },
+        ]
+      }
+      if (!fileUrl && files[0]) {
+        fileUrl = files[0].fileUrl
+      }
+      return {
+        key: String(r.key || '').trim() || null,
+        title: String(r.title || r.name || '').trim() || null,
+        link,
+        fileUrl,
+        fileName: fileName || files[0]?.fileName || null,
+        files,
+      }
+    })
+
     const meta = {
       kind: 'EVALUATION_REQUEST',
-      evidences: Array.isArray(body.evidences) ? body.evidences : [],
+      evidences,
     }
     row.publicationsNote = JSON.stringify(meta)
 
@@ -2180,8 +2231,14 @@ export default class ProjectFinalService {
     }
 
     if (submit) {
+      // Nộp: bắt buộc đơn BM-05.01 + báo cáo BM-05.02 + minh chứng đủ dòng
+      if (!row.summaryFile?.fileUrl || !row.briefFile?.fileUrl) {
+        throw new Error('DOSSIER_INCOMPLETE')
+      }
       if (!row.products.length) throw new Error('DOSSIER_INCOMPLETE')
-      const thieuMinhChung = row.products.some((p) => !p.fileUrl && !p.link)
+      const thieuMinhChung = row.products.some(
+        (p) => !(p.files?.length || p.fileUrl) && !p.link
+      )
       if (thieuMinhChung) throw new Error('DOSSIER_INCOMPLETE')
       row.submittedAt = DateTime.now()
       outline.executionStatus = 'DGCK_CHO_PKH'

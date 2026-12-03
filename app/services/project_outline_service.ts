@@ -873,6 +873,10 @@ export default class ProjectOutlineService {
           organization: String(p.organization || '').trim() || null,
           workAddress: String(p.workAddress || '').trim() || null,
         }
+        // Đồng bộ cột cũ — HĐ / danh sách còn đọc ownerName, ownerEmail, ownerUnit
+        if (outline.principalInfo.fullName) outline.ownerName = outline.principalInfo.fullName
+        if (outline.principalInfo.email) outline.ownerEmail = outline.principalInfo.email
+        if (outline.principalInfo.organization) outline.ownerUnit = outline.principalInfo.organization
       } else {
         outline.principalInfo = null
       }

@@ -18,7 +18,8 @@ import {
   loadOutline,
   money,
   parseFiles,
-  remainingForAdvance,
+  pendingBudgetHoldByLine,
+  remainingCumulative,
   writeLedger,
 } from '#services/module56_common'
 
@@ -143,10 +144,14 @@ export default class ProjectPaymentService {
       if (!lines.length) throw new Error('LINES_REQUIRED')
 
       const snap = await budgetSnapshot(outline.id)
+      // Lũy kế: sổ DONE + tạm ứng/mua sắm đang chờ
+      const pending = await pendingBudgetHoldByLine(outline.id)
+      const reservedBatch = new Map<string, number>()
       const created = await db.transaction(async (trx) => {
         const out: ProjectPaymentRequest[] = []
         for (const line of lines) {
-          const remain = remainingForAdvance(snap, line.lineCode)
+          const reserved = reservedBatch.get(line.lineCode) || 0
+          const remain = remainingCumulative(snap, pending, line.lineCode, reserved)
           const row = new ProjectPaymentRequest()
           row.useTransaction(trx)
           row.projectOutlineId = outline.id
@@ -163,6 +168,7 @@ export default class ProjectPaymentService {
           row.returnReason = null
           await row.save()
           out.push(row)
+          reservedBatch.set(line.lineCode, reserved + line.amount)
         }
         return out
       })
@@ -193,7 +199,10 @@ export default class ProjectPaymentService {
     if (amount <= 0) throw new Error('INVALID_AMOUNT')
 
     const snap = await budgetSnapshot(outline.id)
-    const overBudget = amount > remainingForAdvance(snap, lineCode)
+    const pending = await pendingBudgetHoldByLine(outline.id, {
+      excludePaymentIds: row?.id ? [row.id] : [],
+    })
+    const overBudget = amount > remainingCumulative(snap, pending, lineCode)
 
     if (!row) {
       row = new ProjectPaymentRequest()

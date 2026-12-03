@@ -56,6 +56,9 @@ export default class ProjectContractService {
       generated_by: row.generatedBy,
       generated_at: row.generatedAt?.toISO() ?? null,
       note: row.note,
+      /** Dùng FE phân biệt «chờ CNNV» vs «CNNV đã xác nhận — chờ trình BGH» */
+      cnnv_confirmed_at: row.cnnvConfirmedAt?.toISO() ?? null,
+      cnnv_confirmed_by: row.cnnvConfirmedBy ?? null,
       created_at: row.createdAt?.toISO() ?? null,
       updated_at: row.updatedAt?.toISO() ?? null,
       outline: outline
@@ -76,7 +79,7 @@ export default class ProjectContractService {
   /** Đọc form dự thảo đã lưu / suy từ thuyết minh. */
   static readDraftForm(outline: ProjectOutline, mergePayload?: Record<string, string> | null) {
     const payload = mergePayload || {}
-    const budget = Number(outline.approvedBudget ?? outline.confirmedBudget ?? 0)
+    const budget = this.resolveOutlineBudget(outline)
     let milestones = normalizeMilestoneRows(this.parseJson(payload[DRAFT_MILESTONES_KEY]))
     if (!milestones.length) milestones = milestonesFromOutline(outline.milestones)
 
@@ -102,11 +105,23 @@ export default class ProjectContractService {
     const thoiGianLabel =
       ngayBd || ngayKt ? `${ngayBd || '…'} → ${ngayKt || '…'}` : months ? `${months} tháng` : '—'
 
+    // Ưu tiên snapshot chủ nhiệm trên TM (tránh merge_payload cũ lệch tên)
+    const pi = outline.principalInfo
+    const cnnvTuTm =
+      String(pi?.fullName || '').trim() ||
+      String(payload.chu_nhiem || '').trim() ||
+      String(outline.ownerName || '').trim()
+    const donViTuTm =
+      String(pi?.organization || '').trim() ||
+      String(outline.hostOrganization?.name || '').trim() ||
+      String(payload.don_vi_chu_nhiem || payload.to_chuc_ben_b || '').trim() ||
+      String(outline.hostUnit || outline.ownerUnit || '').trim()
+
     return {
       tenNhiemVu: outline.title || '',
       maSo: outline.code || '',
-      cnnv: outline.ownerName || '',
-      donVi: outline.hostUnit || outline.ownerUnit || '',
+      cnnv: cnnvTuTm,
+      donVi: donViTuTm,
       thoiGian: thoiGianLabel,
       kinhPhi: formatVndPlain(tong),
       soThang: months,
@@ -172,25 +187,52 @@ export default class ProjectContractService {
     return next
   }
 
-  /** Lấy SĐT / địa chỉ CNNV từ hồ sơ cá nhân → hồ sơ KH → user. */
-  static async resolveOwnerContact(outline: ProjectOutline): Promise<{
+  /**
+   * CNNV trên HĐ phải khớp thuyết minh:
+   * principalInfo → thành viên PRINCIPAL → ownerName (cột cũ từ đề xuất).
+   */
+  static async resolveCnnvFromOutline(outline: ProjectOutline): Promise<{
+    fullName: string
+    unit: string
     phone: string
     address: string
     email: string
   }> {
-    const ownerId = outline.ownerId
-    let phone = ''
-    let address = ''
-    let email = (outline.ownerEmail || '').trim()
+    const pi = outline.principalInfo || null
+    let memberName = ''
+    try {
+      const { default: ProjectOutlineMember } = await import('#models/project_outline_member')
+      const principal = await ProjectOutlineMember.query()
+        .where('project_outline_id', outline.id)
+        .where('role', 'PRINCIPAL')
+        .orderBy('member_order', 'asc')
+        .first()
+      memberName = String(principal?.fullName || '').trim()
+    } catch {
+      // bỏ qua nếu chưa load được member
+    }
 
-    if (ownerId) {
+    const fullName =
+      String(pi?.fullName || '').trim() || memberName || String(outline.ownerName || '').trim()
+    const unit =
+      String(pi?.organization || '').trim() ||
+      String(outline.hostUnit || '').trim() ||
+      String(outline.ownerUnit || '').trim()
+
+    // Liên hệ: ưu tiên snapshot TM, rồi hồ sơ theo ownerId
+    let phone = String(pi?.phone || '').trim()
+    let address = String(pi?.workAddress || '').trim()
+    let email = String(pi?.email || outline.ownerEmail || '').trim()
+
+    const ownerId = outline.ownerId
+    if (ownerId && (!phone || !address || !email)) {
       const [personal, sci, user] = await Promise.all([
         PersonalProfile.query().where('user_id', ownerId).first(),
         ScientificProfile.query().where('user_id', ownerId).first(),
         User.find(ownerId),
       ])
-      phone = String(personal?.phone || sci?.phone || user?.phone || '').trim()
-      address = String(personal?.address || '').trim()
+      if (!phone) phone = String(personal?.phone || sci?.phone || user?.phone || '').trim()
+      if (!address) address = String(personal?.address || '').trim()
       if (!email) email = String(user?.email || sci?.workEmail || '').trim()
     }
 
@@ -199,7 +241,24 @@ export default class ProjectContractService {
     if (digits.length === 9 && /^[3-9]/.test(digits)) phone = `0${digits}`
     else if (digits.length >= 9) phone = digits.startsWith('84') ? `0${digits.slice(2)}` : digits
 
-    return { phone, address, email }
+    return { fullName, unit, phone, address, email }
+  }
+
+  /** @deprecated dùng resolveCnnvFromOutline */
+  static async resolveOwnerContact(outline: ProjectOutline): Promise<{
+    phone: string
+    address: string
+    email: string
+  }> {
+    const c = await this.resolveCnnvFromOutline(outline)
+    return { phone: c.phone, address: c.address, email: c.email }
+  }
+
+  /** Kinh phí HĐ: ưu tiên đã phê duyệt BGH trên TM, fallback kinh phí đề nghị. */
+  static resolveOutlineBudget(outline: ProjectOutline): number {
+    return Number(
+      outline.approvedBudget ?? outline.confirmedBudget ?? outline.requestedBudget ?? 0
+    )
   }
 
   /** Map dữ liệu thuyết minh → biến BM-02.14 / BM.06 (thiếu để trống). */
@@ -207,10 +266,10 @@ export default class ProjectContractService {
     const now = DateTime.now()
     const start = outline.startDate
     const end = outline.endDate
-    const budget = Number(outline.approvedBudget ?? outline.confirmedBudget ?? 0)
+    const budget = this.resolveOutlineBudget(outline)
     const budgetText = formatVndPlain(budget)
     const budgetWords = numberToVietnameseWords(budget)
-    const contact = await this.resolveOwnerContact(outline)
+    const cnnv = await this.resolveCnnvFromOutline(outline)
 
     let months = ''
     if (start && end) {
@@ -221,7 +280,12 @@ export default class ProjectContractService {
     const milestones = milestonesFromOutline(outline.milestones)
     const funding = emptyFundingRows(budget)
 
-    const toChucBenB = outline.hostUnit || outline.ownerUnit || ''
+    const toChucBenB =
+      String(outline.hostOrganization?.name || '').trim() ||
+      outline.hostUnit ||
+      cnnv.unit ||
+      outline.ownerUnit ||
+      ''
     const ngayBd = start ? start.toFormat('dd/MM/yyyy') : ''
     const ngayKt = end ? end.toFormat('dd/MM/yyyy') : ''
 
@@ -255,11 +319,11 @@ export default class ProjectContractService {
       so_qd_phe_duyet: '',
       ngay_qd_phe_duyet: '',
 
-      chu_nhiem: outline.ownerName || '',
+      chu_nhiem: cnnv.fullName,
       chuc_vu_chu_nhiem: 'Chủ nhiệm nhiệm vụ',
-      don_vi_chu_nhiem: outline.ownerUnit || '',
-      dien_thoai_chu_nhiem: contact.phone,
-      email_chu_nhiem: contact.email || outline.ownerEmail || '',
+      don_vi_chu_nhiem: cnnv.unit || outline.ownerUnit || '',
+      dien_thoai_chu_nhiem: cnnv.phone,
+      email_chu_nhiem: cnnv.email,
 
       ten_ben_a: '',
       he_thong_dai_hoc: '',
@@ -273,11 +337,11 @@ export default class ProjectContractService {
       ma_so_thue_ben_a: '',
 
       to_chuc_ben_b: toChucBenB,
-      dai_dien_ben_b: outline.ownerName || '',
+      dai_dien_ben_b: cnnv.fullName,
       chuc_vu_ben_b: 'Chủ nhiệm nhiệm vụ',
-      dia_chi_ben_b: contact.address,
-      dien_thoai_ben_b: contact.phone,
-      email_ben_b: contact.email || outline.ownerEmail || '',
+      dia_chi_ben_b: cnnv.address,
+      dien_thoai_ben_b: cnnv.phone,
+      email_ben_b: cnnv.email,
       so_tai_khoan_ben_b: '',
       ngan_hang_ben_b: '',
 

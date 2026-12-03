@@ -23,6 +23,7 @@ const MAP: Record<string, [number, string]> = {
     'Khoản quản lý chung (mục 13) không được quá 5% tổng kinh phí.',
   ],
   LINES_REQUIRED: [422, 'Cần ít nhất một dòng khoản chi tạm ứng.'],
+  UNIT_PRICE_REQUIRED: [422, 'Đơn giá hàng hóa phải lớn hơn 0.'],
   INVALID_BUDGET_CODE: [422, 'Mã khoản chi không hợp lệ.'],
   CNNV_NOT_CONFIRMED: [422, 'CNNV chưa xác nhận nội dung hợp đồng.'],
   REASON_REQUIRED: [422, 'Cần nhập lý do.'],
@@ -57,7 +58,14 @@ const MAP: Record<string, [number, string]> = {
   INVALID_DATE: [422, 'Ngày không hợp lệ.'],
   CHANGES_REQUIRED: [422, 'Cần ít nhất một nội dung điều chỉnh.'],
   FINAL_NOT_OPEN: [422, 'Chưa mở nộp hồ sơ nghiệm thu.'],
-  DOSSIER_INCOMPLETE: [422, 'Hồ sơ đánh giá còn thiếu mục bắt buộc (minh chứng kết quả dự kiến).'],
+  DOSSIER_INCOMPLETE: [
+    422,
+    'Hồ sơ còn thiếu mục bắt buộc: đơn đề nghị, báo cáo tổng kết hoặc minh chứng kết quả.',
+  ],
+  INVALID_EVIDENCE_URL: [
+    422,
+    'URL minh chứng chỉ được dùng link Google Drive (https://drive.google.com/...).',
+  ],
   NO_DEFAULT_TEMPLATE: [422, 'Chưa cấu hình mẫu biểu mẫu DOCX mặc định trong admin.'],
   TEMPLATE_FILE_MISSING: [422, 'Không tìm thấy file mẫu DOCX trên máy chủ.'],
   BRIEF_PAGES_REQUIRED: [422, 'PKH cần xác nhận báo cáo tóm tắt không quá 15 trang.'],

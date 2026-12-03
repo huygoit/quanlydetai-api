@@ -5,11 +5,26 @@ import { BUDGET_LINE_CODES, budgetLineLabel } from '#constants/module56'
 import ProjectBudgetLine from '#models/project_budget_line'
 import ProjectBudgetEntry from '#models/project_budget_entry'
 import type { BudgetEntryType, BudgetSourceType } from '#models/project_budget_entry'
+import ProjectPaymentRequest from '#models/project_payment_request'
+import ProjectProcurement from '#models/project_procurement'
 import PermissionService from '#services/permission_service'
 import ProjectOutlineMember from '#models/project_outline_member'
 import ScientificProfile from '#models/scientific_profile'
 import type { StoredFile } from '#models/project_progress_report'
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
+
+/** Phiếu tạm ứng/chi chưa vào sổ — vẫn tính vào lũy kế hạn mức */
+const PAYMENT_PIPELINE_STATUSES = ['YCKT_DRAFT', 'YCKT_BS', 'YCKT_PKH', 'YCKT_TC'] as const
+
+/** Đề nghị mua sắm đang pipeline — chưa ghi SPENT */
+const PROCUREMENT_PIPELINE_STATUSES = [
+  'MS_DRAFT',
+  'MS_BS',
+  'MS_CHO_PKH',
+  'MS_CHO_CSVC',
+  'MS_CHO_NHAN',
+  'MS_CHO_TC',
+] as const
 
 export function money(raw: unknown): number {
   const n = Number(raw)
@@ -146,9 +161,92 @@ export async function budgetSnapshot(outlineId: number): Promise<LineBalance[]> 
   })
 }
 
-/** Số còn lại để tạm ứng/chi theo khoản (cùng mã với thuyết minh). */
+/** Số còn lại để tạm ứng/chi theo khoản (cùng mã với thuyết minh) — chỉ sổ DONE. */
 export function remainingForAdvance(snap: LineBalance[], code: string): number {
   return snap.find((l) => l.code === code)?.remaining ?? 0
+}
+
+/**
+ * Tổng tiền phiếu tạm ứng/chi đang pipeline theo từng khoản
+ * (nháp / bổ sung / chờ PKH / chờ TC) — chưa ghi sổ ADVANCE/SPENT.
+ */
+export async function pendingPaymentByLine(
+  outlineId: number,
+  opts?: { excludeIds?: number[] }
+): Promise<Map<string, number>> {
+  const q = ProjectPaymentRequest.query()
+    .where('project_outline_id', outlineId)
+    .whereIn('status', [...PAYMENT_PIPELINE_STATUSES])
+  const exclude = (opts?.excludeIds || []).filter((id) => id > 0)
+  if (exclude.length) q.whereNotIn('id', exclude)
+
+  const rows = await q.select('line_code', 'amount')
+  const map = new Map<string, number>()
+  for (const r of rows) {
+    const code = String(r.lineCode || '').trim()
+    if (!code) continue
+    map.set(code, (map.get(code) || 0) + Math.round(Number(r.amount || 0)))
+  }
+  return map
+}
+
+/**
+ * Tổng tiền đề nghị mua sắm đang pipeline theo từng khoản
+ * (nháp / BS / chờ PKH / CSVC / nhận / TC) — chưa ghi sổ SPENT.
+ */
+export async function pendingProcurementByLine(
+  outlineId: number,
+  opts?: { excludeIds?: number[] }
+): Promise<Map<string, number>> {
+  const q = ProjectProcurement.query()
+    .where('project_outline_id', outlineId)
+    .whereIn('status', [...PROCUREMENT_PIPELINE_STATUSES])
+  const exclude = (opts?.excludeIds || []).filter((id) => id > 0)
+  if (exclude.length) q.whereNotIn('id', exclude)
+
+  const rows = await q.select('line_code', 'total_amount')
+  const map = new Map<string, number>()
+  for (const r of rows) {
+    const code = String(r.lineCode || '').trim()
+    if (!code) continue
+    map.set(code, (map.get(code) || 0) + Math.round(Number(r.totalAmount || 0)))
+  }
+  return map
+}
+
+/** Cộng các map tiền đang giữ theo mã khoản chi */
+export function mergePendingByLine(...maps: Map<string, number>[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const m of maps) {
+    for (const [code, amount] of m) {
+      out.set(code, (out.get(code) || 0) + amount)
+    }
+  }
+  return out
+}
+
+/**
+ * Còn lại theo lũy kế: dự toán − sổ DONE − phiếu đang chờ − phần đã giữ trong batch hiện tại.
+ */
+export function remainingCumulative(
+  snap: LineBalance[],
+  pendingByLine: Map<string, number>,
+  code: string,
+  reservedInBatch = 0
+): number {
+  return remainingForAdvance(snap, code) - (pendingByLine.get(code) || 0) - reservedInBatch
+}
+
+/** Lũy kế chung khoản chi: sổ DONE + tạm ứng đang chờ + mua sắm đang chờ */
+export async function pendingBudgetHoldByLine(
+  outlineId: number,
+  opts?: { excludePaymentIds?: number[]; excludeProcurementIds?: number[] }
+): Promise<Map<string, number>> {
+  const [pay, ms] = await Promise.all([
+    pendingPaymentByLine(outlineId, { excludeIds: opts?.excludePaymentIds }),
+    pendingProcurementByLine(outlineId, { excludeIds: opts?.excludeProcurementIds }),
+  ])
+  return mergePendingByLine(pay, ms)
 }
 
 export async function writeLedger(

@@ -24,7 +24,8 @@ import {
   loadOutline,
   money,
   parseFiles,
-  remainingForAdvance,
+  pendingBudgetHoldByLine,
+  remainingCumulative,
   writeLedger,
 } from '#services/module56_common'
 
@@ -171,7 +172,11 @@ export default class ProjectProcurementService {
     const needed = body.neededBy || body.needed_by
     const neededBy = needed ? DateTime.fromISO(String(needed)) : null
     const snap = await budgetSnapshot(outline.id)
-    const remaining = remainingForAdvance(snap, lineCode)
+    // Lũy kế: sổ DONE + tạm ứng đang chờ + mua sắm đang chờ (trừ phiếu đang sửa)
+    const pending = await pendingBudgetHoldByLine(outline.id, {
+      excludeProcurementIds: row?.id ? [row.id] : [],
+    })
+    const remaining = remainingCumulative(snap, pending, lineCode)
     const overBudget = total > remaining
     // Form không còn bắt nhập giải trình vượt dự toán
     const note = String(body.overBudgetNote || body.over_budget_note || '').trim()
@@ -393,6 +398,7 @@ export default class ProjectProcurementService {
       const qty = Number(o.qty)
       const unitPrice = money(o.unitPrice ?? o.unit_price)
       if (!name || !unit || !Number.isFinite(qty) || qty <= 0) throw new Error('ITEMS_REQUIRED')
+      if (unitPrice <= 0) throw new Error('UNIT_PRICE_REQUIRED')
       return {
         name,
         unit,

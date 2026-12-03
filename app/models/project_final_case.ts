@@ -13,8 +13,11 @@ export type CouncilMember = {
 
 export type FinalProduct = {
   name: string
+  /** File minh chứng đầu tiên (tương thích cũ / kiểm tra đủ minh chứng) */
   fileUrl: string | null
   link: string | null
+  /** Nhiều file minh chứng đính kèm theo dòng sản phẩm */
+  files?: StoredFile[]
 }
 
 export type MinutesBody = {
