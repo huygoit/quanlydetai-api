@@ -55,7 +55,10 @@ export default class ProjectPaymentService {
     await this.assertSee(userId, outline, status)
     const q = ProjectPaymentRequest.query().where('project_outline_id', outlineId).orderBy('id', 'desc')
     if (status) q.where('status', status)
-    else if (await this.onlyTc(userId, outline)) q.where('status', 'YCKT_TC')
+    else if (await this.onlyTc(userId, outline)) {
+      // KH-TC xem các phiếu chờ thanh toán và đã xử lý (ẩn bản nháp/BS của CNNV)
+      q.whereIn('status', ['YCKT_TC', 'YCKT_DONE', 'YCKT_TU_CHOI'])
+    }
     const rows = await q
     return rows.map((r) => this.serialize(r))
   }
@@ -313,7 +316,7 @@ export default class ProjectPaymentService {
     voucherDate: string,
     reason: string
   ) {
-    await assertPerm(userId, 'project.budget_confirm')
+    if (!(await this.isTcApprover(userId))) throw new Error('FORBIDDEN')
     const row = await this.must(id, ['YCKT_TC'])
     const outline = await loadOutline(row.projectOutlineId)
     const linkHoSo = `/projects/payments/${row.id}`
@@ -394,10 +397,25 @@ export default class ProjectPaymentService {
     return row
   }
 
+  private static async isTcViewer(userId: number) {
+    return (
+      (await hasPerm(userId, 'project.budget_confirm')) ||
+      (await hasPerm(userId, 'finance.view')) ||
+      (await hasPerm(userId, 'finance.approve'))
+    )
+  }
+
+  private static async isTcApprover(userId: number) {
+    return (
+      (await hasPerm(userId, 'project.budget_confirm')) ||
+      (await hasPerm(userId, 'finance.approve'))
+    )
+  }
+
   private static async onlyTc(userId: number, outline: Awaited<ReturnType<typeof loadOutline>>) {
     if (await isCnnv(userId, outline)) return false
     if (await hasPerm(userId, 'project.contract_manage')) return false
-    return hasPerm(userId, 'project.budget_confirm')
+    return this.isTcViewer(userId)
   }
 
   private static async assertSee(
@@ -408,7 +426,7 @@ export default class ProjectPaymentService {
     if (await isCnnv(userId, outline)) return
     if (
       (await hasPerm(userId, 'project.contract_manage')) ||
-      (await hasPerm(userId, 'project.budget_confirm')) ||
+      (await this.isTcViewer(userId)) ||
       (await hasPerm(userId, 'project.view'))
     ) {
       return

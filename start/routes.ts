@@ -21,6 +21,7 @@ import PublicationsController from '#controllers/publications_controller'
 import PublicationAuthorsController from '#controllers/publication_authors_controller'
 import ProfilesController from '#controllers/profiles_controller'
 import IdeasController from '#controllers/ideas_controller'
+import IdeaExtensionsController from '#controllers/idea_extensions_controller'
 import CouncilSessionsController from '#controllers/council_sessions_controller'
 import SessionMembersController from '#controllers/session_members_controller'
 import SessionIdeasController from '#controllers/session_ideas_controller'
@@ -63,8 +64,10 @@ import AdminPermissionsController from '#controllers/admin/permissions_controlle
 import AdminIamUsersController from '#controllers/admin/iam_users_controller'
 import MeStaffProfileController from '#controllers/me_staff_profile_controller'
 import AdminStaffsController from '#controllers/admin/staffs_controller'
+import AdminStudentsController from '#controllers/admin/students_controller'
 import AdminPublicationsController from '#controllers/admin/publications_controller'
 import AdminPublicationAuthorsController from '#controllers/admin/publication_authors_controller'
+import PublicProjectsController from '#controllers/public_projects_controller'
 import path from 'node:path'
 import { access } from 'node:fs/promises'
 import app from '@adonisjs/core/services/app'
@@ -589,6 +592,12 @@ router
       .post('/', [AdminStaffsController, 'store'])
       .use(middleware.permission('personal_profile.create'))
     router
+      .get('/import-template', [AdminStaffsController, 'importTemplate'])
+      .use(middleware.permission('personal_profile.create'))
+    router
+      .post('/import', [AdminStaffsController, 'importExcel'])
+      .use(middleware.permission('personal_profile.create'))
+    router
       .get('/:id', [AdminStaffsController, 'show'])
       .use(middleware.permission('department.view,personal_profile.view'))
     router
@@ -596,6 +605,28 @@ router
       .use(middleware.permission('personal_profile.update'))
   })
   .prefix('/api/admin/staffs')
+  .use([middleware.auth()])
+
+// Quản lý danh sách Hồ sơ sinh viên (/admin/students)
+router
+  .group(() => {
+    router
+      .get('/', [AdminStudentsController, 'index'])
+      .use(middleware.permission('department.view,personal_profile.view'))
+    router
+      .post('/', [AdminStudentsController, 'store'])
+      .use(middleware.permission('personal_profile.create'))
+    router
+      .get('/:id', [AdminStudentsController, 'show'])
+      .use(middleware.permission('department.view,personal_profile.view'))
+    router
+      .put('/:id', [AdminStudentsController, 'update'])
+      .use(middleware.permission('personal_profile.update'))
+    router
+      .delete('/:id', [AdminStudentsController, 'destroy'])
+      .use(middleware.permission('personal_profile.update'))
+  })
+  .prefix('/api/admin/students')
   .use([middleware.auth()])
 
 // --- Lookup dùng chung (NCV / sinh viên) — chỉ cần đăng nhập
@@ -673,6 +704,10 @@ router
 
 // --- Catalogs public: lấy theo type (không cần auth)
 router.get('/api/catalogs/by-type/:type', [CatalogsController, 'byType'])
+
+// --- Cổng tra cứu đề tài công khai (không yêu cầu JWT, ẩn SĐT/Email/CCCD)
+router.get('/api/public/projects', [PublicProjectsController, 'index'])
+router.get('/api/public/projects/:id', [PublicProjectsController, 'show'])
 
 // --- Catalog hồ sơ khoa học: học vị / học hàm (chỉ cần đăng nhập)
 router
@@ -790,6 +825,7 @@ router
   .group(() => {
     router.get('/', [IdeasController, 'index'])
     router.get('/my', [IdeasController, 'myIndex']).middleware([middleware.personalWorkspace()])
+    router.get('/export-order-excel', [IdeaExtensionsController, 'exportOrderExcel'])
     router.get('/:id', [IdeasController, 'show'])
     router.post('/', [IdeasController, 'store']).middleware([middleware.personalWorkspace()])
     router.put('/:id', [IdeasController, 'update'])
@@ -801,6 +837,11 @@ router
     router.post('/:id/approve-order', [IdeasController, 'approveOrder'])
     router.post('/:id/reject', [IdeasController, 'reject'])
     router.post('/:id/create-project', [IdeasController, 'createProject'])
+    router.post('/:id/invite-outline', [IdeaExtensionsController, 'inviteOutline'])
+    router.patch('/:id/kanban-status', [IdeaExtensionsController, 'kanbanStatus'])
+    router.get('/:id/comments', [IdeaExtensionsController, 'listComments'])
+    router.post('/:id/comments', [IdeaExtensionsController, 'createComment'])
+    router.delete('/:id/comments/:commentId', [IdeaExtensionsController, 'deleteComment'])
     router.put('/:id/council-result', [IdeasController, 'councilResult'])
   })
   .prefix('/api/ideas')
@@ -1141,9 +1182,11 @@ router
     router.get('/teachers/:profileId', [KpisController, 'teachersShow'])
     router.get('/publications/:id/breakdown', [KpisController, 'publicationsBreakdown'])
     router.get('/nckh-hours-report', [KpisController, 'nckhHoursReport'])
+    router.get('/nckh-hours-report/export-excel', [KpisController, 'exportNckhHoursReportExcel'])
     router.get('/nckh-data-report/column-config', [KpisController, 'nckhDataReportColumnConfig'])
     router.put('/nckh-data-report/column-config', [KpisController, 'updateNckhDataReportColumnConfig'])
     router.get('/nckh-data-report/export-excel', [KpisController, 'exportNckhDataReportExcel'])
+    router.post('/nckh-data-report/export-excel', [KpisController, 'exportNckhDataReportExcel'])
     router.get('/nckh-data-report', [KpisController, 'nckhDataReport'])
     router.post('/recalculate', [KpisController, 'recalculate'])
   })

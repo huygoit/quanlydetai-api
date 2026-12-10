@@ -64,6 +64,7 @@
     "@vinejs/vine": "^3.0.1",
     "bullmq": "^6.0.7",
     "docxtemplater": "^3.71.0",
+    "exceljs": "^4.4.0",
     "ioredis": "^6.0.0",
     "luxon": "^3.7.2",
     "nodemailer": "^9.0.3",

@@ -280,7 +280,12 @@ export default class ProjectProposalsController {
     const level = request.input('level', '')
     const field = request.input('field', '')
     const unit = request.input('unit', '')
-    const ownerOnly = request.input('ownerOnly', false)
+    const ownerOnlyRaw = request.input('ownerOnly', false)
+    const ownerOnly =
+      ownerOnlyRaw === true ||
+      ownerOnlyRaw === 'true' ||
+      ownerOnlyRaw === '1' ||
+      ownerOnlyRaw === 1
     const callForProposalId = request.input('callForProposalId', '')
 
     const q = ProjectProposal.query()
@@ -315,20 +320,28 @@ export default class ProjectProposalsController {
     if (ownerOnly) {
       q.where('owner_id', user.id)
     } else {
-      const hasViewAll = await PermissionService.userHasPermission(user.id, 'project.view')
-      const hasPkhReview = await PermissionService.userHasPermission(user.id, 'project.review')
+      const hasPkh = await this.assertPkh(user.id)
       const hasUnitReview = await PermissionService.userHasPermission(
         user.id,
         'project.assign_reviewer'
       )
-      if (hasPkhReview || hasViewAll) {
-        // PKH / xem tất cả — không giới hạn đơn vị
+      if (hasPkh) {
+        // PKH / quản lý tuyển chọn: xem toàn trường nhưng ẩn bản nháp (DRAFT) của người khác
+        q.where((b) => {
+          b.where('owner_id', user.id).orWhereNot('status', 'DRAFT')
+        })
       } else if (hasUnitReview && user.departmentId != null) {
-        // Trưởng khoa: chỉ đề xuất của GV cùng department_id
+        // Trưởng đơn vị: chỉ đề xuất cùng department_id (đã nộp) + đề xuất của chính mình
         const peerIds = await User.query().where('department_id', user.departmentId).select('id')
         const ids = peerIds.map((u) => u.id)
-        if (ids.length) q.whereIn('owner_id', ids)
-        else q.where('owner_id', user.id)
+        q.where((b) => {
+          b.where('owner_id', user.id)
+          if (ids.length) {
+            b.orWhere((sub) => {
+              sub.whereIn('owner_id', ids).whereNot('status', 'DRAFT')
+            })
+          }
+        })
       } else {
         q.where('owner_id', user.id)
       }
@@ -353,7 +366,8 @@ export default class ProjectProposalsController {
   }
 
   /** GET /api/project-proposals/:id */
-  async show({ params, response }: HttpContext) {
+  async show({ auth, params, response }: HttpContext) {
+    const user = auth.use('api').user!
     const proposal = await ProjectProposal.query()
       .where('id', params.id)
       .preload('researchOutputType')
@@ -361,6 +375,13 @@ export default class ProjectProposalsController {
       .first()
     if (!proposal) {
       return response.notFound({ success: false, message: 'Không tìm thấy đề xuất.' })
+    }
+    // Chặn xem bản nháp (DRAFT) của người khác
+    if (proposal.status === 'DRAFT' && !this.isProposalOwner(proposal, user.id)) {
+      return response.forbidden({
+        success: false,
+        message: 'Bạn không có quyền xem bản nháp của người khác.',
+      })
     }
     await this.refreshAdjustmentOverdue(proposal)
     return response.ok({ success: true, data: this.serialize(proposal) })

@@ -473,8 +473,15 @@ export default class ProjectOutlineAppraisalService {
       if (!['PHANBIEN_KIN', 'THUYETMINH_PENDING'].includes(o.status)) {
         throw new Error(`${o.code} không ở trạng thái chờ PKH tổ chức thẩm định.`)
       }
+      // Chỉ coi là trùng khi phiên liên kết vẫn đang hoạt động (bỏ qua CANCELLED / FINALIZED)
       const linked = await ProjectOutlineDefenseSessionOutline.query()
-        .where('project_outline_id', o.id)
+        .join(
+          'project_outline_defense_sessions as s',
+          's.id',
+          'project_outline_defense_session_outlines.session_id'
+        )
+        .where('project_outline_defense_session_outlines.project_outline_id', o.id)
+        .whereIn('s.status', [...ACTIVE_STATUSES])
         .first()
       if (linked) throw new Error(`${o.code} đã thuộc phiên thẩm định khác.`)
     }
@@ -593,6 +600,17 @@ export default class ProjectOutlineAppraisalService {
 
     if (payload.projectOutlineIds?.length) {
       const ids = [...new Set(payload.projectOutlineIds.map(Number))]
+      const conflict = await ProjectOutlineDefenseSessionOutline.query()
+        .join(
+          'project_outline_defense_sessions as s',
+          's.id',
+          'project_outline_defense_session_outlines.session_id'
+        )
+        .whereIn('project_outline_defense_session_outlines.project_outline_id', ids)
+        .whereNot('project_outline_defense_session_outlines.session_id', session.id)
+        .whereIn('s.status', [...ACTIVE_STATUSES])
+        .first()
+      if (conflict) throw new Error('Có thuyết minh đã thuộc phiên thẩm định khác.')
       await this.replaceOutlines(session.id, ids)
       session.projectOutlineId = ids[0]
     }

@@ -5,8 +5,8 @@ import {
   SCIENTIFIC_PROFILE_DEGREE_KEYS,
 } from '#constants/scientific_profile_catalog'
 
-/** Key cơ quan công tác (không dùng OTHER cho hồ sơ). */
-const PROFILE_ORGANIZATION_KEYS = UDN_AFFILIATION_UNIT_KEYS.filter((k) => k !== 'OTHER')
+/** Key cơ quan công tác (gồm 10 đơn vị ĐHĐN + OTHER cho đơn vị ngoài). */
+const PROFILE_ORGANIZATION_KEYS = UDN_AFFILIATION_UNIT_KEYS
 
 /**
  * Tạo hồ sơ (POST /api/profile/me) - bắt buộc fullName, workEmail; organization hoặc organizationId.

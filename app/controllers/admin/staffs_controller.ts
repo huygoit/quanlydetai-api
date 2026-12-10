@@ -1,7 +1,10 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import { DateTime } from 'luxon'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import Staff from '#models/staff'
 import StaffService from '#services/staff_service'
+import StaffExcelImportService from '#services/staff_excel_import_service'
 import { createStaffValidator, updateStaffValidator } from '#validators/staff_write_validator'
 
 /**
@@ -235,6 +238,78 @@ export default class AdminStaffsController {
       const mapped = this.mapWriteError((e as Error).message)
       if (mapped) {
         return response.status(mapped.status).json({ success: false, message: mapped.message })
+      }
+      throw e
+    }
+  }
+
+  /** GET /api/admin/staffs/import-template — Tải file Excel mẫu import nhân sự */
+  async importTemplate({ response }: HttpContext) {
+    const buffer = await StaffExcelImportService.buildTemplateBuffer()
+    response.header(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response.header('Content-Disposition', 'attachment; filename="mau-import-nhan-su.xlsx"')
+    return response.send(buffer)
+  }
+
+  /** POST /api/admin/staffs/import — Kiểm tra (dryRun) hoặc import danh sách nhân sự từ Excel */
+  async importExcel({ request, response }: HttpContext) {
+    const file = request.file('file')
+    if (!file || !file.tmpPath) {
+      return response.unprocessableEntity({
+        success: false,
+        message: 'Vui lòng chọn file Excel (.xlsx hoặc .xls).',
+      })
+    }
+
+    const ext = path.extname(file.clientName || '').toLowerCase()
+    if (!['.xlsx', '.xls'].includes(ext)) {
+      return response.unprocessableEntity({
+        success: false,
+        message: 'Định dạng file không hợp lệ. Chỉ chấp nhận file Excel (.xlsx, .xls).',
+      })
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      return response.unprocessableEntity({
+        success: false,
+        message: 'Dung lượng file Excel tối đa 10MB.',
+      })
+    }
+
+    const dryRunRaw = request.input('dryRun', request.qs().dryRun)
+    const skipInvalidRaw = request.input('skipInvalid', request.qs().skipInvalid)
+    const dryRun = dryRunRaw === true || dryRunRaw === 'true' || dryRunRaw === '1'
+    const skipInvalid =
+      skipInvalidRaw === true || skipInvalidRaw === 'true' || skipInvalidRaw === '1'
+
+    try {
+      const buffer = await fs.readFile(file.tmpPath)
+      const result = await StaffExcelImportService.importFromBuffer(buffer, { dryRun, skipInvalid })
+      return response.ok({
+        success: true,
+        message: dryRun
+          ? `Đã kiểm tra ${result.totalRows} dòng (${result.validCount} hợp lệ, ${result.errorCount} lỗi).`
+          : result.importedCount > 0
+            ? `Đã import thành công ${result.importedCount} nhân sự.`
+            : 'Chưa có nhân sự nào được import do còn dòng lỗi.',
+        data: result,
+      })
+    } catch (e) {
+      const code = (e as Error).message
+      if (code === 'EMPTY_WORKBOOK' || code === 'NO_DATA_ROWS') {
+        return response.unprocessableEntity({
+          success: false,
+          message: 'File Excel không có dữ liệu. Vui lòng điền từ dòng 2 theo file mẫu.',
+        })
+      }
+      if (code === 'MISSING_REQUIRED_HEADERS') {
+        return response.unprocessableEntity({
+          success: false,
+          message:
+            'File Excel thiếu cột bắt buộc "Mã nhân viên (*)" hoặc "Họ và tên (*)". Vui lòng dùng đúng file mẫu.',
+        })
       }
       throw e
     }

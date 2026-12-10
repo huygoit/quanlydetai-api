@@ -33,11 +33,12 @@ export default class ProjectOutlineFinalApprovalService {
   }
 
   static async canView(userId: number) {
+    // Chỉ BGH và PKH xem hàng chờ phê duyệt thuyết minh (đã bỏ bước TC-HC phát hành QĐ)
     return (
       (await this.canBgh(userId)) ||
-      (await this.canHc(userId)) ||
       (await PermissionService.userHasPermission(userId, 'project.review')) ||
-      (await PermissionService.userHasPermission(userId, 'project.selection_manage'))
+      (await PermissionService.userHasPermission(userId, 'project.selection_manage')) ||
+      (await PermissionService.userHasPermission(userId, 'project.defense_manage'))
     )
   }
 

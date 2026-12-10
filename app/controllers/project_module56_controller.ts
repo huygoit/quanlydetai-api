@@ -1,5 +1,6 @@
 import type { HttpContext } from '@adonisjs/core/http'
 import ProjectOutline from '#models/project_outline'
+import PermissionService from '#services/permission_service'
 import ProjectOutlineService from '#services/project_outline_service'
 import ProjectBudgetService from '#services/project_budget_service'
 import ProjectPaymentService from '#services/project_payment_service'
@@ -31,12 +32,24 @@ export default class ProjectModule56Controller {
   async myOwnedTasks({ auth, response }: HttpContext) {
     const user = auth.use('api').user!
     return this.run(response, async () => {
-      const rows = await ProjectOutline.query()
-        .where('owner_id', user.id)
-        .where((q) => {
-          q.where('status', 'SAN_SANG_THUC_HIEN').orWhereNotNull('execution_status')
+      // Kế toán KH-TC và PKH quản lý hợp đồng xem toàn bộ nhiệm vụ đang triển khai để xử lý tạm ứng/thanh toán
+      const xemToanTruong =
+        (await PermissionService.userHasPermission(user.id, 'project.budget_confirm')) ||
+        (await PermissionService.userHasPermission(user.id, 'finance.view')) ||
+        (await PermissionService.userHasPermission(user.id, 'finance.approve')) ||
+        (await PermissionService.userHasPermission(user.id, 'project.contract_manage'))
+
+      const q = ProjectOutline.query()
+        .where((sub) => {
+          sub.where('status', 'SAN_SANG_THUC_HIEN').orWhereNotNull('execution_status')
         })
         .orderBy('updated_at', 'desc')
+
+      if (!xemToanTruong) {
+        q.where('owner_id', user.id)
+      }
+
+      const rows = await q
         .limit(200)
       return rows.map((o) => ProjectOutlineService.serialize(o))
     })

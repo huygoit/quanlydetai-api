@@ -716,15 +716,21 @@ export default class HomeController {
   /**
    * GET /api/home/top-projects (LANH_DAO only)
    */
-  async topProjects({ auth, response }: HttpContext) {
+  async topProjects({ auth, request, response }: HttpContext) {
     const user = auth.use('api').user!
     const hasPerm = await PermissionService.userHasPermission(user.id, 'idea.approve') ||
       await PermissionService.userHasPermission(user.id, 'dashboard.view_all')
     if (!hasPerm) {
       return response.forbidden({ success: false, message: 'Chỉ người có quyền xem dashboard được xem.' })
     }
-    const list = await ProjectProposal.query()
-      .where('status', 'APPROVED')
+    const year = Number(request.input('year', 0))
+    const department = String(request.input('department', '')).trim()
+
+    const query = ProjectProposal.query().where('status', 'APPROVED')
+    if (year > 2000) query.where('year', year)
+    if (department) query.whereILike('owner_unit', `%${department}%`)
+
+    const list = await query
       .orderBy('requested_budget_total', 'desc')
       .limit(5)
     const data = list.map((p) => ({
@@ -741,16 +747,25 @@ export default class HomeController {
   /**
    * GET /api/home/top-researchers (LANH_DAO only)
    */
-  async topResearchers({ auth, response }: HttpContext) {
+  async topResearchers({ auth, request, response }: HttpContext) {
     const user = auth.use('api').user!
     const hasPerm = await PermissionService.userHasPermission(user.id, 'dashboard.view_all')
     if (!hasPerm) {
       return response.forbidden({ success: false, message: 'Chỉ người có quyền xem dashboard được xem.' })
     }
-    const ideas = await Idea.query().select('owner_id')
-    const proposals = await ProjectProposal.query()
+    const year = Number(request.input('year', 0))
+    const department = String(request.input('department', '')).trim()
+
+    const ideaQuery = Idea.query().select('owner_id')
+    if (department) ideaQuery.whereILike('owner_unit', `%${department}%`)
+    const ideas = await ideaQuery
+
+    const propQuery = ProjectProposal.query()
       .where('status', 'APPROVED')
       .select('owner_id')
+    if (year > 2000) propQuery.where('year', year)
+    if (department) propQuery.whereILike('owner_unit', `%${department}%`)
+    const proposals = await propQuery
     const ideaMap = new Map<number, number>()
     for (const i of ideas) {
       const id = i.ownerId

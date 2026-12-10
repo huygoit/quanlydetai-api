@@ -26,8 +26,7 @@ const ROLE_MAP: Record<string, string[]> = {
   RESEARCH_OFFICE: ['project.contract_manage', 'project.contract_lead_confirm'],
   QUANLY_KH_CNTT_HTQT: ['project.contract_manage', 'project.contract_lead_confirm'],
   DEPARTMENT_STAFF: ['project.contract_publish', 'project.procurement_handle', 'project.budget_confirm'],
-  DEPARTMENT_HEAD: ['project.outline_approve'],
-  KH_TC: ['project.budget_confirm', 'project.view'],
+  KH_TC: ['project.budget_confirm', 'project.view', 'finance.view', 'finance.approve'],
   TC_HC: ['project.contract_publish', 'project.view'],
   CSVC: ['project.procurement_handle', 'project.view'],
 }

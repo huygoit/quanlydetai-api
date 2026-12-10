@@ -12,6 +12,30 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+/** Whitelist đuôi file và MIME được phép upload qua /api/uploads & /api/profile/me/attachments */
+const ALLOWED_UPLOAD_EXTS = new Set([
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.png',
+  '.jpg',
+  '.xlsx',
+])
+
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  // Một số trình duyệt/OS gửi octet-stream cho .docx/.xlsx — vẫn bắt buộc khớp ALLOWED_UPLOAD_EXTS
+  'application/octet-stream',
+])
+
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024 // 30MB
+
 /**
  * Sub-resource: attachments của hồ sơ me. POST nhận multipart (file + type + name) hoặc JSON (url + type + name).
  */
@@ -38,11 +62,45 @@ export default class ProfileAttachmentsController {
     let url: string
 
     if (file) {
+      // Kiểm tra whitelist đuôi file, MIME type và dung lượng trước khi lưu lên đĩa
+      const ext = path.extname(file.clientName || '').toLowerCase()
+      const rawMime = String(file.headers?.['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase()
+      const detectedMime =
+        file.type && file.subtype ? `${file.type}/${file.subtype}`.toLowerCase() : ''
+
+      if (!ext || !ALLOWED_UPLOAD_EXTS.has(ext)) {
+        return response.unprocessableEntity({
+          success: false,
+          message:
+            'Định dạng file không được phép. Chỉ chấp nhận: .pdf, .doc, .docx, .png, .jpg, .xlsx.',
+        })
+      }
+      if (rawMime && !ALLOWED_UPLOAD_MIMES.has(rawMime)) {
+        return response.unprocessableEntity({
+          success: false,
+          message: 'Loại tệp (MIME type) không hợp lệ hoặc không được phép tải lên.',
+        })
+      }
+      if (detectedMime && !ALLOWED_UPLOAD_MIMES.has(detectedMime)) {
+        return response.unprocessableEntity({
+          success: false,
+          message: 'Nội dung tệp không hợp lệ hoặc không được phép tải lên.',
+        })
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        return response.unprocessableEntity({
+          success: false,
+          message: 'Dung lượng file vượt quá giới hạn 30MB.',
+        })
+      }
+
       const payload = await request.validateUsing(createAttachmentValidator)
       const resolvedRootDir = await resolveWritableUploadRoot()
       const dir = attachmentDirPath(resolvedRootDir)
       await fs.mkdir(dir, { recursive: true })
-      const ext = path.extname(file.clientName) || ''
       const filename = `${profile.id}-${randomUUID()}${ext}`
       const filepath = path.join(dir, filename)
       await file.move(path.dirname(filepath), { name: filename })

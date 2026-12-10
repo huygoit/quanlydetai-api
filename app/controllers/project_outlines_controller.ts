@@ -7,6 +7,7 @@ import NotificationService from '#services/notification_service'
 import ProjectOutlineService from '#services/project_outline_service'
 import ProjectOutlineReviewService from '#services/project_outline_review_service'
 import ProjectOutlineRevisionService from '#services/project_outline_revision_service'
+import ProjectOutlineFinalApprovalService from '#services/project_outline_final_approval_service'
 import OutlineExportService from '#services/outline_export_service'
 import ScientificProfileAdminService from '#services/scientific_profile_admin_service'
 import {
@@ -678,8 +679,14 @@ export default class ProjectOutlinesController {
       return response.notFound({ success: false, message: 'Không tìm thấy thuyết minh.' })
     }
     const isPkh = await this.canViewPkh(user.id)
+    const canApprovalView = await ProjectOutlineFinalApprovalService.canView(user.id)
     const theoDoi = await ProjectOutlineService.userFollowsOutline(outline, user.id)
-    if (!(await this.assertCanWriteOutline(outline, user.id)) && !isPkh && !theoDoi) {
+    if (
+      !(await this.assertCanWriteOutline(outline, user.id)) &&
+      !isPkh &&
+      !canApprovalView &&
+      !theoDoi
+    ) {
       return response.forbidden({ success: false, message: 'Không có quyền.' })
     }
     const fromId = request.input('fromVersionId')

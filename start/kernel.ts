@@ -36,6 +36,7 @@ router.use([
   () => import('#middleware/backup_lock_middleware'),
   () => import('@adonisjs/core/bodyparser_middleware'),
   () => import('@adonisjs/auth/initialize_auth_middleware'),
+  () => import('#middleware/audit_log_middleware'),
 ])
 
 /**

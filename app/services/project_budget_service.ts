@@ -26,7 +26,9 @@ export default class ProjectBudgetService {
       !(await isCnnv(userId, outline)) &&
       !(await hasPerm(userId, 'project.contract_manage')) &&
       !(await hasPerm(userId, 'project.view')) &&
-      !(await hasPerm(userId, 'project.budget_confirm'))
+      !(await hasPerm(userId, 'project.budget_confirm')) &&
+      !(await hasPerm(userId, 'finance.view')) &&
+      !(await hasPerm(userId, 'finance.approve'))
     ) {
       throw new Error('FORBIDDEN')
     }

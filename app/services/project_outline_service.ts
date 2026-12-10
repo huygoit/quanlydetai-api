@@ -192,16 +192,18 @@ export default class ProjectOutlineService {
   static async generateCode(): Promise<string> {
     const year = DateTime.now().year
     const prefix = `TM-${year}-`
-    const last = await ProjectOutline.query()
+    const rows = await ProjectOutline.query()
       .where('code', 'like', `${prefix}%`)
-      .orderBy('id', 'desc')
-      .first()
-    let seq = 1
-    if (last?.code) {
-      const n = Number(last.code.replace(prefix, ''))
-      if (Number.isFinite(n)) seq = n + 1
+      .select('code')
+    let maxSeq = 0
+    for (const r of rows) {
+      const suffix = String(r.code || '').replace(prefix, '')
+      if (/^\d+$/.test(suffix)) {
+        const n = Number(suffix)
+        if (n > maxSeq) maxSeq = n
+      }
     }
-    return `${prefix}${String(seq).padStart(4, '0')}`
+    return `${prefix}${String(maxSeq + 1).padStart(4, '0')}`
   }
 
   /** Kiểm tra đề xuất đủ điều kiện soạn thuyết minh */
@@ -711,6 +713,22 @@ export default class ProjectOutlineService {
       errors.push(
         `Tổng kinh phí chi tiết (${totalDetail.toLocaleString('vi-VN')}đ) lớn hơn kinh phí đề xuất (${deXuat.toLocaleString('vi-VN')}đ).`
       )
+    }
+    // Quy tắc giới hạn mục Văn phòng phẩm <= 2% tổng kinh phí
+    if (o.budgetMatrix) {
+      const bm = normalizeBudgetMatrix(o.budgetMatrix)
+      const tongVanPhong =
+        Number(bm.STATE_LUMP?.VAN_PHONG || 0) +
+        Number(bm.STATE_NON_LUMP?.VAN_PHONG || 0) +
+        Number(bm.NON_STATE?.VAN_PHONG || 0)
+      const tongKinhPhi = totalDetail > 0 ? totalDetail : deXuat
+      const toiDaVanPhong = Math.round(tongKinhPhi * 0.02)
+      if (tongKinhPhi > 0 && tongVanPhong > toiDaVanPhong) {
+        const tyLe = ((tongVanPhong / tongKinhPhi) * 100).toFixed(2)
+        errors.push(
+          `Mục "Văn phòng phẩm, thông tin liên lạc, in ấn" (${tongVanPhong.toLocaleString('vi-VN')}đ, chiếm ${tyLe}%) vượt quá giới hạn tối đa 2% tổng kinh phí (${toiDaVanPhong.toLocaleString('vi-VN')}đ).`
+        )
+      }
     }
     if (!o.outlineFileUrl?.trim()) errors.push('Thiếu file thuyết minh (PDF/DOCX).')
     return [...new Set(errors)]

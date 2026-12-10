@@ -58,26 +58,46 @@ export default class AdminController {
 
   /**
    * GET /api/admin/audit-logs
-   * Query: userId, action, entityType, startDate, endDate, page, perPage
+   * Query: keyword, userId, action, entityType, startDate, endDate, page, perPage
    */
   async auditLogsIndex({ request, response }: HttpContext) {
-    const page = request.input('page', 1)
-    const perPage = Math.min(request.input('perPage', 20), 100)
+    const page = Math.max(1, Number(request.input('page', 1)) || 1)
+    const perPage = Math.min(Math.max(1, Number(request.input('perPage', 20)) || 20), 100)
+    const keyword = String(request.input('keyword', '') || '').trim()
     const userId = request.input('userId', '')
-    const action = request.input('action', '')
-    const entityType = request.input('entityType', '')
-    const startDate = request.input('startDate', '')
-    const endDate = request.input('endDate', '')
+    const action = String(request.input('action', '') || '').trim()
+    const entityType = String(request.input('entityType', '') || '').trim()
+    const startDate = String(request.input('startDate', '') || '').trim()
+    const endDate = String(request.input('endDate', '') || '').trim()
 
     const q = AuditLog.query().orderBy('created_at', 'desc')
 
+    if (keyword) {
+      const like = `%${keyword}%`
+      q.where((sub) => {
+        sub
+          .whereILike('user_name', like)
+          .orWhereILike('action', like)
+          .orWhereILike('entity_type', like)
+          .orWhereILike('entity_id', like)
+          .orWhereILike('ip_address', like)
+      })
+    }
     if (userId) q.where('user_id', userId)
     if (action) q.where('action', action)
     if (entityType) q.where('entity_type', entityType)
     if (startDate) q.where('created_at', '>=', startDate)
-    if (endDate) q.where('created_at', '<=', endDate)
+    if (endDate) {
+      const normalizedEnd = /^\d{4}-\d{2}-\d{2}$/.test(endDate) ? `${endDate} 23:59:59` : endDate
+      q.where('created_at', '<=', normalizedEnd)
+    }
 
-    const paginated = await q.paginate(page, perPage)
+    const [paginated, actionRows, entityRows] = await Promise.all([
+      q.paginate(page, perPage),
+      AuditLog.query().distinct('action').orderBy('action', 'asc'),
+      AuditLog.query().distinct('entity_type').orderBy('entity_type', 'asc'),
+    ])
+
     const data = paginated.all().map((log) => ({
       id: log.id,
       userId: log.userId,
@@ -88,6 +108,7 @@ export default class AdminController {
       oldData: log.oldData,
       newData: log.newData,
       ipAddress: log.ipAddress,
+      userAgent: log.userAgent,
       createdAt: log.createdAt.toISO(),
     }))
     return response.ok({
@@ -98,6 +119,10 @@ export default class AdminController {
         currentPage: paginated.currentPage,
         perPage: paginated.perPage,
         lastPage: paginated.lastPage,
+      },
+      filters: {
+        actions: actionRows.map((r) => r.action).filter(Boolean),
+        entityTypes: entityRows.map((r) => r.entityType).filter(Boolean),
       },
     })
   }

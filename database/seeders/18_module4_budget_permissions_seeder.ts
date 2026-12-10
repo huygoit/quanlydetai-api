@@ -25,13 +25,8 @@ const ROLE_MAP: Record<string, string[]> = {
     'project.liquidation',
     'project.view',
   ],
-  /** LĐ / BGH */
-  DEPARTMENT_HEAD: [
-    'project.outline_approve',
-    'project.approve',
-    'project.selection_approve',
-    'project.view',
-  ],
+  /** Trưởng đơn vị / Trưởng khoa — chỉ xem, không gán quyền phê duyệt BGH */
+  DEPARTMENT_HEAD: ['project.view'],
 }
 
 export default class extends BaseSeeder {

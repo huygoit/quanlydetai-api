@@ -28,8 +28,17 @@ export function resolveOrganizationFields(input: {
   const orgTextRaw = input.organization != null ? String(input.organization).trim() : ''
 
   if (orgIdRaw) {
-    if (!isUdnAffiliationUnitKey(orgIdRaw) || orgIdRaw === 'OTHER') {
+    if (!isUdnAffiliationUnitKey(orgIdRaw)) {
       throw new Error('INVALID_ORGANIZATION_ID')
+    }
+    if (orgIdRaw === 'OTHER') {
+      if (!orgTextRaw) {
+        throw new Error('ORGANIZATION_REQUIRED')
+      }
+      return {
+        organizationId: 'OTHER',
+        organization: orgTextRaw,
+      }
     }
     const label = getUdnAffiliationUnitLabel(orgIdRaw)
     return {
@@ -41,7 +50,7 @@ export function resolveOrganizationFields(input: {
   if (orgTextRaw) {
     const key = resolveUdnAffiliationUnitKey(orgTextRaw)
     return {
-      organizationId: key,
+      organizationId: key ?? 'OTHER',
       organization: key ? (getUdnAffiliationUnitLabel(key) ?? orgTextRaw) : orgTextRaw,
     }
   }

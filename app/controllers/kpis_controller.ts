@@ -7,6 +7,8 @@ import PermissionService from '#services/permission_service'
 import NckhDataReportColumnConfigService from '#services/nckh_data_report_column_config_service'
 import NckhDataReportService from '#services/nckh_data_report_service'
 import * as XLSX from 'xlsx'
+import ExcelJS from 'exceljs'
+import { DateTime } from 'luxon'
 import { resolveKpiPeriodRange, khoangNamHoc, publicationTrongKhoangKy, type KpiPeriodRange } from '#utils/kpi_period_helper'
 import { genderForPublicationAuthorRow } from '#utils/publication_author_api'
 import { dungChiaTheoPhanTramDongGop } from '#services/kpi_engine/publication_strategy'
@@ -444,6 +446,12 @@ export default class KpisController {
       })
     }
 
+    const data = await this.buildNckhHoursData(request)
+    return response.ok({ success: true, data })
+  }
+
+  /** Dựng dữ liệu báo cáo giờ NCKH (dùng chung cho màn hình xem và xuất Excel) */
+  private async buildNckhHoursData(request: HttpContext['request']) {
     const period = resolveReportPeriod(request)
     const facultyParam = String(request.input('faculty', '')).trim()
     const periodLabel = nhanKhoangKy(period)
@@ -521,21 +529,180 @@ export default class KpisController {
     const grandTotal = units.reduce((s, u) => s + u.subtotal, 0)
     const totalPeople = units.reduce((s, u) => s + u.rows.length, 0)
 
-    return response.ok({
-      success: true,
-      data: {
-        academic_year: periodLabel,
-        period_from: period?.fromDate ?? null,
-        period_to: period?.toDate ?? null,
-        period_label: periodLabel,
-        faculty: facultyParam,
-        faculties,
-        generated_at: new Date().toISOString(),
-        total_people: totalPeople,
-        grand_total: Math.round(grandTotal * 100) / 100,
-        units,
-      },
+    return {
+      academic_year: periodLabel,
+      period_from: period?.fromDate ?? null,
+      period_to: period?.toDate ?? null,
+      period_label: periodLabel,
+      faculty: facultyParam,
+      faculties,
+      generated_at: new Date().toISOString(),
+      total_people: totalPeople,
+      grand_total: Math.round(grandTotal * 100) / 100,
+      units,
+    }
+  }
+
+  /**
+   * GET /api/kpis/nckh-hours-report/export-excel
+   * Xuất Excel giờ NCKH theo đúng bố cục & định dạng bản HTML (ExcelJS: border, Times New Roman, merge).
+   */
+  async exportNckhHoursReportExcel({ request, response, auth }: HttpContext) {
+    const user = auth.use('api').user!
+    if (!(await userCoQuyenXemBaoCao(user.id))) {
+      return response.forbidden({ success: false, message: 'Bạn không có quyền xem báo cáo thống kê.' })
+    }
+
+    const data = await this.buildNckhHoursData(request)
+
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('GioNCKH', {
+      pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     })
+
+    // 5 cột đúng thứ tự HTML: tự giãn độ rộng theo dữ liệu thực tế
+    let maxHoDem = 26
+    let maxTen = 14
+    let maxNote = 20
+    for (const u of data.units) {
+      for (const r of u.rows) {
+        maxHoDem = Math.max(maxHoDem, String(r.hoTenDem || '').length + 4)
+        maxTen = Math.max(maxTen, String(r.ten || '').length + 4)
+        maxNote = Math.max(maxNote, String(r.note || '').length + 4)
+      }
+    }
+    ws.columns = [
+      { width: 8 },
+      { width: Math.min(42, maxHoDem) },
+      { width: Math.min(22, maxTen) },
+      { width: 20 },
+      { width: Math.min(36, maxNote) },
+    ]
+
+    const thinBorder: Partial<ExcelJS.Borders> = {
+      top: { style: 'thin' },
+      left: { style: 'thin' },
+      bottom: { style: 'thin' },
+      right: { style: 'thin' },
+    }
+    const baseFont = (opts?: Partial<ExcelJS.Font>): Partial<ExcelJS.Font> => ({
+      name: 'Times New Roman',
+      size: 12,
+      ...opts,
+    })
+
+    // Quốc hiệu 2 bên (giống HTML)
+    ws.mergeCells('A1:B1')
+    ws.getCell('A1').value = 'ĐẠI HỌC ĐÀ NẴNG'
+    ws.getCell('A1').font = baseFont({ size: 11 })
+    ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' }
+
+    ws.mergeCells('C1:E1')
+    ws.getCell('C1').value = 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM'
+    ws.getCell('C1').font = baseFont({ size: 11, bold: true })
+    ws.getCell('C1').alignment = { horizontal: 'center', vertical: 'middle' }
+
+    ws.mergeCells('A2:B2')
+    ws.getCell('A2').value = 'TRƯỜNG ĐẠI HỌC SƯ PHẠM'
+    ws.getCell('A2').font = baseFont({ size: 11, bold: true })
+    ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' }
+
+    ws.mergeCells('C2:E2')
+    ws.getCell('C2').value = 'Độc lập - Tự do - Hạnh phúc'
+    ws.getCell('C2').font = baseFont({ size: 11, bold: true })
+    ws.getCell('C2').alignment = { horizontal: 'center', vertical: 'middle' }
+
+    // Tiêu đề chính
+    ws.mergeCells('A4:E4')
+    ws.getCell('A4').value = 'THỐNG KÊ GIỜ NGHIÊN CỨU KHOA HỌC'
+    ws.getCell('A4').font = baseFont({ size: 14, bold: true })
+    ws.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle' }
+
+    ws.mergeCells('A5:E5')
+    ws.getCell('A5').value = data.period_label || ''
+    ws.getCell('A5').font = baseFont({ size: 12, italic: true })
+    ws.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle' }
+
+    let rowIdx = 7
+
+    for (const u of data.units) {
+      // Tên đơn vị
+      ws.mergeCells(rowIdx, 1, rowIdx, 5)
+      const unitCell = ws.getCell(rowIdx, 1)
+      unitCell.value = u.unit
+      unitCell.font = baseFont({ bold: true, size: 12 })
+      unitCell.alignment = { horizontal: 'left', vertical: 'middle' }
+      rowIdx++
+
+      // Header bảng 5 cột
+      const headers = ['STT', 'Họ và tên đệm', 'Tên', 'Tổng giờ NCKH', 'Ghi chú']
+      const headerRow = ws.getRow(rowIdx)
+      headerRow.height = 24
+      headers.forEach((h, idx) => {
+        const cell = headerRow.getCell(idx + 1)
+        cell.value = h
+        cell.font = baseFont({ bold: true })
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } }
+        cell.border = thinBorder
+      })
+      rowIdx++
+
+      // Các dòng thành viên
+      for (const r of u.rows) {
+        const row = ws.getRow(rowIdx)
+        row.height = 22
+        const vals = [r.stt, r.hoTenDem, r.ten, r.hours, r.note || '']
+        vals.forEach((v, idx) => {
+          const cell = row.getCell(idx + 1)
+          cell.value = v
+          cell.font = baseFont({ bold: idx === 2 })
+          cell.alignment = {
+            horizontal: idx === 0 || idx === 3 ? 'center' : 'left',
+            vertical: 'middle',
+            wrapText: true,
+          }
+          cell.border = thinBorder
+        })
+        rowIdx++
+      }
+
+      // Dòng Cộng của đơn vị
+      ws.mergeCells(rowIdx, 1, rowIdx, 3)
+      const subRow = ws.getRow(rowIdx)
+      subRow.getCell(1).value = 'Cộng'
+      subRow.getCell(1).font = baseFont({ bold: true })
+      subRow.getCell(1).alignment = { horizontal: 'right', vertical: 'middle' }
+      subRow.getCell(4).value = u.subtotal
+      subRow.getCell(4).font = baseFont({ bold: true })
+      subRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' }
+      subRow.getCell(5).value = ''
+      for (let c = 1; c <= 5; c++) {
+        subRow.getCell(c).border = thinBorder
+      }
+      rowIdx += 2
+    }
+
+    // Tổng cộng toàn báo cáo
+    ws.mergeCells(rowIdx, 1, rowIdx, 5)
+    const grandCell = ws.getCell(rowIdx, 1)
+    grandCell.value = `Tổng cộng: ${data.grand_total} giờ / ${data.total_people} người`
+    grandCell.font = baseFont({ bold: true, size: 12 })
+    grandCell.alignment = { horizontal: 'left', vertical: 'middle' }
+    rowIdx += 2
+
+    // Chữ ký HIỆU TRƯỞNG
+    ws.mergeCells(rowIdx, 4, rowIdx, 5)
+    const signCell = ws.getCell(rowIdx, 4)
+    signCell.value = 'HIỆU TRƯỞNG'
+    signCell.font = baseFont({ bold: true, size: 12 })
+    signCell.alignment = { horizontal: 'center', vertical: 'middle' }
+
+    const buf = Buffer.from(await wb.xlsx.writeBuffer())
+    const fileName = `thong_ke_gio_nckh_${DateTime.now().toFormat('yyyyLLdd_HHmm')}.xlsx`
+    response.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response.header('Content-Disposition', `attachment; filename="${fileName}"`)
+    return response.send(buf)
   }
 
   /**
@@ -624,10 +791,15 @@ export default class KpisController {
       return response.forbidden({ success: false, message: 'Bạn không có quyền xem báo cáo thống kê.' })
     }
 
-    const period = resolveReportPeriod(request)
-    const periodLabel = nhanKhoangKy(period)
-    const facultyParam = String(request.input('faculty', '')).trim()
-    const data = await NckhDataReportService.build({ period, periodLabel, facultyParam })
+    const body = request.method() === 'POST' ? request.body() : null
+    const data =
+      body && body.faculty && Array.isArray(body.leafColumns)
+        ? body
+        : await NckhDataReportService.build({
+            period: resolveReportPeriod(request),
+            periodLabel: nhanKhoangKy(resolveReportPeriod(request)),
+            facultyParam: String(request.input('faculty', '')).trim(),
+          })
 
     if (!data.faculty) {
       return response.badRequest({ success: false, message: 'Chưa có Khoa/đơn vị để xuất.' })
@@ -640,92 +812,187 @@ export default class KpisController {
     }
 
     const leafN = data.leafColumns.length
-    const title = `DỮ LIỆU NCKH CỦA ${data.faculty.toUpperCase()}`
+    const totalCols = 3 + leafN + 2 // STT, Họ đệm, Tên, ...leafs, Giờ, Ghi chú
+    const title = `DỮ LIỆU NCKH CỦA ${String(data.faculty || '').toUpperCase()}`
     const periodLine = data.period_label || ''
 
-    // Hàng tiêu đề + 3 hàng header (L1 / L2 / L3) + dữ liệu + tổng
-    const rowTitle: (string | number)[] = [title]
-    const rowPeriod: (string | number)[] = [periodLine]
-    const rowL1: (string | number)[] = ['Số TT', 'Họ và tên đệm', 'Tên']
-    const rowL2: (string | number)[] = ['', '', '']
-    const rowL3: (string | number)[] = ['', '', '']
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Du lieu NCKH', {
+      pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    })
 
-    for (const l1 of data.columnTree) {
+    const thinBorder: Partial<ExcelJS.Borders> = {
+      top: { style: 'thin' },
+      left: { style: 'thin' },
+      bottom: { style: 'thin' },
+      right: { style: 'thin' },
+    }
+    const baseFont = (opts?: Partial<ExcelJS.Font>): Partial<ExcelJS.Font> => ({
+      name: 'Times New Roman',
+      size: 11,
+      ...opts,
+    })
+
+    // Độ rộng cột tự giãn theo độ dài chữ thực tế để không bị khuất text
+    let maxHoDem = 26
+    let maxTen = 14
+    for (const r of data.rows || []) {
+      maxHoDem = Math.max(maxHoDem, String(r.hoTenDem || '').length + 4)
+      maxTen = Math.max(maxTen, String(r.ten || '').length + 4)
+    }
+    ws.getColumn(1).width = 8
+    ws.getColumn(2).width = Math.min(40, maxHoDem)
+    ws.getColumn(3).width = Math.min(22, maxTen)
+    const leafWidths: number[] = []
+    for (let i = 0; i < leafN; i++) {
+      const nameLen = String(data.leafColumns[i]?.name || '').length
+      const w = Math.min(34, Math.max(16, Math.ceil(nameLen * 0.65) + 4))
+      leafWidths.push(w)
+      ws.getColumn(4 + i).width = w
+    }
+    ws.getColumn(4 + leafN).width = 20
+    ws.getColumn(5 + leafN).width = 24
+
+    // Dòng 1: Tiêu đề
+    ws.mergeCells(1, 1, 1, totalCols)
+    const cTitle = ws.getCell(1, 1)
+    cTitle.value = title
+    cTitle.font = baseFont({ size: 14, bold: true })
+    cTitle.alignment = { horizontal: 'center', vertical: 'middle' }
+    ws.getRow(1).height = 28
+
+    // Dòng 2: Kỳ báo cáo
+    ws.mergeCells(2, 1, 2, totalCols)
+    const cPeriod = ws.getCell(2, 1)
+    cPeriod.value = periodLine
+    cPeriod.font = baseFont({ size: 11, italic: true })
+    cPeriod.alignment = { horizontal: 'center', vertical: 'middle' }
+    ws.getRow(2).height = 20
+
+    // 3 hàng header L1 (row 4), L2 (row 5), L3 (row 6) — tự tính chiều cao đủ hiện hết chữ wrap
+    const rL1 = 4
+    const rL2 = 5
+    const rL3 = 6
+    let hL1 = 28
+    let hL2 = 28
+    let hL3 = 36
+    const tinhChieuCao = (text: string, colWidth: number, minH: number) => {
+      const lines = Math.max(1, Math.ceil(String(text || '').length / Math.max(8, colWidth - 2)))
+      return Math.max(minH, lines * 18 + 10)
+    }
+
+    // Cột cố định trái: Số TT (col 1), Họ và tên (col 2..3)
+    ws.mergeCells(rL1, 1, rL3, 1)
+    ws.getCell(rL1, 1).value = 'Số TT'
+    ws.mergeCells(rL1, 2, rL3, 3)
+    ws.getCell(rL1, 2).value = 'Họ và tên'
+
+    // Nhánh L1 -> L2 -> L3
+    let col = 4
+    for (const l1 of data.columnTree || []) {
       const n1 = demSoLaCot(l1)
-      rowL1.push(l1.name)
-      for (let i = 1; i < n1; i++) rowL1.push('')
+      if (n1 > 1) ws.mergeCells(rL1, col, rL1, col + n1 - 1)
+      ws.getCell(rL1, col).value = l1.name
+      const wL1 = leafWidths.slice(col - 4, col - 4 + n1).reduce((s, w) => s + w, 0)
+      hL1 = Math.max(hL1, tinhChieuCao(l1.name, wL1, 28))
+
+      let col2 = col
       for (const l2 of l1.children || []) {
         const n2 = demSoLaCot(l2)
-        rowL2.push(l2.name)
-        for (let i = 1; i < n2; i++) rowL2.push('')
+        if (n2 > 1) ws.mergeCells(rL2, col2, rL2, col2 + n2 - 1)
+        ws.getCell(rL2, col2).value = l2.name
+        const wL2 = leafWidths.slice(col2 - 4, col2 - 4 + n2).reduce((s, w) => s + w, 0)
+        hL2 = Math.max(hL2, tinhChieuCao(l2.name, wL2, 28))
+
+        let col3 = col2
         for (const l3 of l2.children || []) {
-          rowL3.push(l3.name)
+          ws.getCell(rL3, col3).value = l3.name
+          hL3 = Math.max(hL3, tinhChieuCao(l3.name, leafWidths[col3 - 4] || 16, 36))
+          col3++
         }
-      }
-    }
-    rowL1.push('Giờ Nghiên cứu khoa học', 'Ghi chú')
-    rowL2.push('', '')
-    rowL3.push('', '')
-
-    const sheetData: (string | number)[][] = [rowTitle, rowPeriod, rowL1, rowL2, rowL3]
-
-    for (const r of data.rows) {
-      const line: (string | number)[] = [r.stt, r.hoTenDem, r.ten]
-      for (const leaf of data.leafColumns) {
-        line.push(r.counts?.[String(leaf.id)] || 0)
-      }
-      line.push(r.hours || 0, r.note || '')
-      sheetData.push(line)
-    }
-
-    const totalLine: (string | number)[] = ['', 'Tổng cộng', '']
-    for (const leaf of data.leafColumns) {
-      totalLine.push(data.totals.counts?.[String(leaf.id)] || 0)
-    }
-    totalLine.push(data.totals.hours || 0, '')
-    sheetData.push(totalLine)
-
-    const wb = XLSX.utils.book_new()
-    const ws = XLSX.utils.aoa_to_sheet(sheetData)
-
-    // Merge tiêu đề / kỳ / header định danh + colspan L1/L2
-    const lastCol = 2 + leafN + 2 // 0-based: STT..Ghi chú
-    const merges: XLSX.Range[] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: lastCol } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: lastCol } },
-      { s: { r: 2, c: 0 }, e: { r: 4, c: 0 } }, // STT
-      { s: { r: 2, c: 1 }, e: { r: 4, c: 1 } }, // Họ
-      { s: { r: 2, c: 2 }, e: { r: 4, c: 2 } }, // Tên
-      { s: { r: 2, c: 3 + leafN }, e: { r: 4, c: 3 + leafN } }, // Giờ
-      { s: { r: 2, c: 4 + leafN }, e: { r: 4, c: 4 + leafN } }, // Ghi chú
-    ]
-
-    let col = 3
-    for (const l1 of data.columnTree) {
-      const n1 = demSoLaCot(l1)
-      if (n1 > 1) merges.push({ s: { r: 2, c: col }, e: { r: 2, c: col + n1 - 1 } })
-      let c2 = col
-      for (const l2 of l1.children || []) {
-        const n2 = demSoLaCot(l2)
-        if (n2 > 1) merges.push({ s: { r: 3, c: c2 }, e: { r: 3, c: c2 + n2 - 1 } })
-        c2 += n2
+        col2 += n2
       }
       col += n1
     }
-    ws['!merges'] = merges
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 22 },
-      { wch: 12 },
-      ...data.leafColumns.map(() => ({ wch: 14 })),
-      { wch: 12 },
-      { wch: 16 },
-    ]
+    ws.getRow(rL1).height = Math.min(90, hL1)
+    ws.getRow(rL2).height = Math.min(90, hL2)
+    ws.getRow(rL3).height = Math.min(110, hL3)
 
-    XLSX.utils.book_append_sheet(wb, ws, 'Du lieu NCKH')
-    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+    // Cột cố định phải: Giờ NCKH, Ghi chú
+    ws.mergeCells(rL1, 4 + leafN, rL3, 4 + leafN)
+    ws.getCell(rL1, 4 + leafN).value = 'Giờ Nghiên cứu khoa học'
+    ws.mergeCells(rL1, 5 + leafN, rL3, 5 + leafN)
+    ws.getCell(rL1, 5 + leafN).value = 'Ghi chú'
 
-    const safeFaculty = data.faculty.replace(/[^\p{L}\p{N}\-_ ]/gu, '').trim().slice(0, 40) || 'don-vi'
+    // Style toàn bộ 3 hàng header
+    for (let r = rL1; r <= rL3; r++) {
+      for (let c = 1; c <= totalCols; c++) {
+        const cell = ws.getCell(r, c)
+        cell.font = baseFont({ bold: true })
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } }
+        cell.border = thinBorder
+      }
+    }
+
+    // Dữ liệu từng cán bộ
+    let curRow = 7
+    for (const r of data.rows || []) {
+      const row = ws.getRow(curRow)
+      row.height = 22
+      row.getCell(1).value = r.stt
+      row.getCell(2).value = r.hoTenDem
+      row.getCell(3).value = r.ten
+      for (let i = 0; i < leafN; i++) {
+        const leaf = data.leafColumns[i]
+        const v = r.counts?.[String(leaf.id)] || 0
+        row.getCell(4 + i).value = v > 0 ? v : ''
+      }
+      row.getCell(4 + leafN).value = r.hours || ''
+      row.getCell(5 + leafN).value = r.note || ''
+
+      for (let c = 1; c <= totalCols; c++) {
+        const cell = row.getCell(c)
+        cell.font = baseFont({ bold: c === 3 })
+        cell.alignment = {
+          horizontal: c === 2 || c === 3 || c === totalCols ? 'left' : 'center',
+          vertical: 'middle',
+          wrapText: true,
+        }
+        cell.border = thinBorder
+      }
+      curRow++
+    }
+
+    // Dòng Tổng cộng
+    ws.mergeCells(curRow, 1, curRow, 3)
+    const totRow = ws.getRow(curRow)
+    totRow.getCell(1).value = 'Tổng cộng'
+    for (let i = 0; i < leafN; i++) {
+      const leaf = data.leafColumns[i]
+      totRow.getCell(4 + i).value = data.totals?.counts?.[String(leaf.id)] || 0
+    }
+    totRow.getCell(4 + leafN).value = data.totals?.hours || 0
+    totRow.getCell(5 + leafN).value = ''
+
+    for (let c = 1; c <= totalCols; c++) {
+      const cell = totRow.getCell(c)
+      cell.font = baseFont({ bold: true })
+      cell.alignment = { horizontal: 'center', vertical: 'middle' }
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAFAFA' } }
+      cell.border = thinBorder
+    }
+
+    const buf = Buffer.from(await wb.xlsx.writeBuffer())
+
+    const safeFaculty =
+      String(data.faculty || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[đĐ]/g, 'd')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40) || 'don-vi'
     const filename = `thong-ke-ket-qua-nckh-${safeFaculty}.xlsx`
 
     response.header(
