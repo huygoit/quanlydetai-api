@@ -1,8 +1,11 @@
 import { DateTime } from 'luxon'
 import db from '@adonisjs/lucid/services/db'
+import ProjectContract from '#models/project_contract'
+import ProjectOutline from '#models/project_outline'
 import ProjectPaymentRequest from '#models/project_payment_request'
 import ProjectProgressPeriod from '#models/project_progress_period'
 import ProjectProgressReport from '#models/project_progress_report'
+import User from '#models/user'
 import { BUDGET_LINE_CODES, FILE_LIMIT, budgetLineLabel, type BudgetLineCode, type YcktStatus } from '#constants/module56'
 import EmailLogService from '#services/email_log_service'
 import NotificationService from '#services/notification_service'
@@ -61,6 +64,66 @@ export default class ProjectPaymentService {
     }
     const rows = await q
     return rows.map((r) => this.serialize(r))
+  }
+
+  /**
+   * Danh sách hồ sơ tạm ứng toàn hệ thống cho Phòng Khoa học (PKH) và Kế toán KH-TC.
+   * - PKH: mặc định YCKT_PKH, xem được các trạng thái đã nộp (ẩn nháp).
+   * - KH-TC: mặc định YCKT_TC, chỉ xem YCKT_TC / YCKT_DONE / YCKT_TU_CHOI.
+   */
+  static async listInbox(userId: number, statusFilter?: string) {
+    const isPkh = await hasPerm(userId, 'project.contract_manage')
+    const isTc = await this.isTcViewer(userId)
+    if (!isPkh && !isTc) throw new Error('FORBIDDEN')
+
+    const tcAllowed = ['YCKT_TC', 'YCKT_DONE', 'YCKT_TU_CHOI']
+    const pkhAllowed = ['YCKT_PKH', 'YCKT_TC', 'YCKT_BS', 'YCKT_DONE', 'YCKT_TU_CHOI']
+    const allowed = isPkh ? pkhAllowed : tcAllowed
+    const st = String(statusFilter || '').trim()
+
+    const q = ProjectPaymentRequest.query().orderBy('id', 'desc')
+    if (st === 'ALL') {
+      q.whereIn('status', allowed)
+    } else if (st && allowed.includes(st)) {
+      q.where('status', st)
+    } else {
+      q.where('status', isPkh ? 'YCKT_PKH' : 'YCKT_TC')
+    }
+
+    const rows = await q.limit(300)
+    const outlineIds = [...new Set(rows.map((r) => r.projectOutlineId))]
+    const outlines = outlineIds.length
+      ? await ProjectOutline.query().whereIn('id', outlineIds)
+      : []
+    const outlineMap = new Map(outlines.map((o) => [o.id, o]))
+
+    const contractIds = [
+      ...new Set(outlines.map((o) => Number(o.activeContractId || 0)).filter((id) => id > 0)),
+    ]
+    const contracts = contractIds.length
+      ? await ProjectContract.query().whereIn('id', contractIds)
+      : []
+    const contractMap = new Map(contracts.map((c) => [c.id, c]))
+
+    const ownerIds = [
+      ...new Set(outlines.map((o) => Number(o.ownerId || 0)).filter((id) => id > 0)),
+    ]
+    const owners = ownerIds.length ? await User.query().whereIn('id', ownerIds) : []
+    const ownerMap = new Map(owners.map((u) => [u.id, u.fullName]))
+
+    return rows.map((r) => {
+      const o = outlineMap.get(r.projectOutlineId)
+      const cid = Number(o?.activeContractId || 0)
+      const hd = cid ? contractMap.get(cid) : null
+      return {
+        ...this.serialize(r),
+        outlineCode: o?.code || null,
+        outlineTitle: o?.title || null,
+        ownerName: o?.ownerId ? ownerMap.get(o.ownerId) || null : null,
+        contractId: cid || null,
+        contractNo: hd?.contractNo || null,
+      }
+    })
   }
 
   /** Chi tiết hồ sơ tạm ứng + báo cáo tiến độ kèm theo (để PKH đối chiếu). */

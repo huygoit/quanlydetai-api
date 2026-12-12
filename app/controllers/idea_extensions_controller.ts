@@ -174,7 +174,7 @@ export default class IdeaExtensionsController {
       type: 'IDEA_STATUS_CHANGED',
       title: `Mời nộp thuyết minh cho ý tưởng ${idea.code}`,
       message: `Ý tưởng "${idea.title}" đã được mời lập thuyết minh (${outline.code}). Vui lòng hoàn thiện hồ sơ thuyết minh.`,
-      link: `/projects/outlines/${outline.id}/edit`,
+      link: `/projects/outlines/form/${outline.id}`,
       read: false,
     })
 

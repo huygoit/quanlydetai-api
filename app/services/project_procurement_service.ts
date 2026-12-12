@@ -69,25 +69,61 @@ export default class ProjectProcurementService {
     return rows.map((r) => this.serialize(r))
   }
 
-  /** Inbox CSVC — danh sách yêu cầu mua sắm chờ xử lý (toàn hệ thống) */
-  static async listInboxCsvc(userId: number, statusFilter?: string) {
-    await assertPerm(userId, 'project.procurement_handle')
-    const q = ProjectProcurement.query().orderBy('id', 'desc')
+  /**
+   * Inbox mua sắm toàn hệ thống:
+   * - PKH (contract_manage): mặc định MS_CHO_PKH
+   * - CSVC (procurement_handle): mặc định MS_CHO_CSVC
+   */
+  static async listInbox(userId: number, statusFilter?: string) {
+    const isPkh = await hasPerm(userId, 'project.contract_manage')
+    const isCsvc = await hasPerm(userId, 'project.procurement_handle')
+    if (!isPkh && !isCsvc) throw new Error('FORBIDDEN')
+
+    const pkhAllowed = [
+      'MS_CHO_PKH',
+      'MS_BS',
+      'MS_CHO_CSVC',
+      'MS_TU_CHOI',
+      'MS_DAU_THAU_THAT_BAI',
+      'MS_CHO_NHAN',
+      'MS_CHO_TC',
+      'MS_DONE',
+      'MS_DONG',
+    ]
+    const csvcAllowed = [
+      'MS_CHO_CSVC',
+      'MS_CHO_NHAN',
+      'MS_CHO_TC',
+      'MS_DONE',
+      'MS_TU_CHOI',
+      'MS_DAU_THAU_THAT_BAI',
+      'MS_DONG',
+    ]
+    const allowed = [...new Set([...(isPkh ? pkhAllowed : []), ...(isCsvc ? csvcAllowed : [])])]
     const st = String(statusFilter || '').trim()
-    if (st) q.where('status', st)
-    else q.where('status', 'MS_CHO_CSVC')
-    const rows = await q.limit(200)
+
+    const q = ProjectProcurement.query().orderBy('id', 'desc')
+    if (st === 'ALL') {
+      q.whereIn('status', allowed)
+    } else if (st && allowed.includes(st)) {
+      q.where('status', st)
+    } else if (isPkh && !isCsvc) {
+      q.where('status', 'MS_CHO_PKH')
+    } else if (isCsvc && !isPkh) {
+      q.where('status', 'MS_CHO_CSVC')
+    } else {
+      // Vừa PKH vừa CSVC: ưu tiên trạng thái chờ xử lý của từng bên (OR)
+      q.whereIn('status', ['MS_CHO_PKH', 'MS_CHO_CSVC'])
+    }
+
+    const rows = await q.limit(300)
     const outlineIds = [...new Set(rows.map((r) => r.projectOutlineId))]
     const outlines = outlineIds.length
       ? await ProjectOutline.query().whereIn('id', outlineIds)
       : []
     const outlineMap = new Map(outlines.map((o) => [o.id, o]))
     const contractIds = [
-      ...new Set(
-        outlines
-          .map((o) => Number(o.activeContractId || 0))
-          .filter((id) => id > 0)
-      ),
+      ...new Set(outlines.map((o) => Number(o.activeContractId || 0)).filter((id) => id > 0)),
     ]
     const contracts = contractIds.length
       ? await ProjectContract.query().whereIn('id', contractIds)
@@ -104,9 +140,14 @@ export default class ProjectProcurementService {
         outlineTitle: o?.title || null,
         contractId: cid || null,
         contractNo: hd?.contractNo || null,
-        redirectTo: this.linkCsvc(r.id),
+        redirectTo: this.linkInbox(r.id),
       }
     })
+  }
+
+  /** @deprecated dùng listInbox — giữ alias để tránh gọi cũ lỗi */
+  static async listInboxCsvc(userId: number, statusFilter?: string) {
+    return this.listInbox(userId, statusFilter)
   }
 
   static async show(id: number, userId: number) {
@@ -123,15 +164,20 @@ export default class ProjectProcurementService {
       outlineTitle: outline.title,
       contractId: cid || null,
       contractNo: hd?.contractNo || null,
-      redirectTo: isCsvc
-        ? this.linkCsvc(row.id)
+      redirectTo: isCsvc || (await hasPerm(userId, 'project.contract_manage'))
+        ? this.linkInbox(row.id)
         : this.linkHopDongMua(outline, row.id),
     }
   }
 
-  /** Menu CSVC — mở danh sách + highlight phiếu */
-  private static linkCsvc(procurementId: number) {
+  /** Menu danh sách mua sắm — mở + highlight phiếu */
+  private static linkInbox(procurementId: number) {
     return `/projects/procurements?id=${procurementId}`
+  }
+
+  /** @deprecated alias linkInbox */
+  private static linkCsvc(procurementId: number) {
+    return this.linkInbox(procurementId)
   }
 
   /** Hub HĐ tab mua sắm (PKH / CNNV / TC) */
@@ -204,9 +250,9 @@ export default class ProjectProcurementService {
     if (submit) {
       await NotificationService.pushToPermission('project.contract_manage', {
         type: 'PROJECT_UPDATE',
-        title: 'Đề nghị mua sắm',
+        title: 'Đề nghị mua sắm chờ PKH',
         message: `${outline.code}: ${total}${overBudget ? ' (vượt dự toán)' : ''}`,
-        link: this.linkHopDongMua(outline, row.id),
+        link: this.linkInbox(row.id),
       })
     }
     return this.serialize(row)

@@ -70,8 +70,15 @@ export default class ProjectModule56Controller {
 
   async payments({ auth, request, response }: HttpContext) {
     const user = auth.use('api').user!
+    const outlineId = Number(request.input('outlineId') || 0)
+    // Không truyền outlineId → danh sách tạm ứng toàn hệ thống cho PKH / KH-TC
+    if (!outlineId) {
+      return this.run(response, () =>
+        ProjectPaymentService.listInbox(user.id, String(request.input('status', '') || ''))
+      )
+    }
     return this.run(response, () =>
-      ProjectPaymentService.list(Number(request.input('outlineId')), user.id, request.input('status'))
+      ProjectPaymentService.list(outlineId, user.id, request.input('status'))
     )
   }
 
@@ -120,10 +127,10 @@ export default class ProjectModule56Controller {
   async procurements({ auth, request, response }: HttpContext) {
     const user = auth.use('api').user!
     const outlineId = Number(request.input('outlineId') || 0)
-    // Không truyền outlineId → inbox CSVC (toàn hệ thống)
+    // Không truyền outlineId → inbox PKH / CSVC (toàn hệ thống)
     if (!outlineId) {
       return this.run(response, () =>
-        ProjectProcurementService.listInboxCsvc(
+        ProjectProcurementService.listInbox(
           user.id,
           String(request.input('status', '') || '')
         )
