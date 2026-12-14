@@ -3,6 +3,10 @@ import ProjectOutline from '#models/project_outline'
 import PermissionService from '#services/permission_service'
 import ProjectContractService from '#services/project_contract_service'
 import ProjectContractFlowService from '#services/project_contract_flow_service'
+import {
+  isOutlineParticipant,
+  outlineIdsParticipatedByUser,
+} from '#services/module56_common'
 import { mapModule56Error } from '#utils/module56_http'
 
 /**
@@ -18,28 +22,50 @@ export default class ProjectContractsController {
     )
   }
 
-  private async canView(userId: number) {
+  /** Xem danh sách HĐ toàn trường — PKH / BGH / KH-TC */
+  private async canViewOffice(userId: number) {
     return (
       (await this.canManage(userId)) ||
       (await PermissionService.userHasPermission(userId, 'project.outline_approve')) ||
       (await PermissionService.userHasPermission(userId, 'project.approve')) ||
       (await PermissionService.userHasPermission(userId, 'project.budget_confirm')) ||
       (await PermissionService.userHasPermission(userId, 'finance.view')) ||
-      (await PermissionService.userHasPermission(userId, 'finance.approve')) ||
-      (await PermissionService.userHasPermission(userId, 'project.view'))
+      (await PermissionService.userHasPermission(userId, 'finance.approve'))
     )
+  }
+
+  /** NCV có project.view — chỉ xem HĐ mình tham gia */
+  private async canViewAsParticipant(userId: number) {
+    return PermissionService.userHasPermission(userId, 'project.view')
+  }
+
+  /** Xem 1 HĐ: văn phòng hoặc chủ nhiệm / thành viên nhiệm vụ */
+  private async canViewOne(userId: number, outline: ProjectOutline | null | undefined) {
+    if (await this.canViewOffice(userId)) return true
+    if (!outline) return false
+    return isOutlineParticipant(userId, outline)
   }
 
   async index({ auth, request, response }: HttpContext) {
     const user = auth.use('api').user!
-    if (!(await this.canView(user.id))) {
+    const isOffice = await this.canViewOffice(user.id)
+    if (!isOffice && !(await this.canViewAsParticipant(user.id))) {
       return response.forbidden({ success: false, message: 'Không có quyền.' })
     }
+    /**
+     * scope=mine (mặc định): chỉ HĐ nhiệm vụ user là chủ nhiệm / thành viên
+     * scope=all: toàn trường — chỉ văn phòng (PKH/BGH/KH-TC)
+     * Tránh CNNV kiêm quyền văn phòng nhìn nhầm HĐ người khác.
+     */
+    const scopeRaw = String(request.input('scope', 'mine') || 'mine').toLowerCase()
+    const scopeAll = scopeRaw === 'all' && isOffice
+    const outlineIds = scopeAll ? undefined : await outlineIdsParticipatedByUser(user.id)
     const paginated = await ProjectContractService.list({
       page: Number(request.input('page', 1)),
       perPage: Number(request.input('perPage', 20)),
       status: request.input('status', '') || undefined,
       keyword: request.input('keyword', '') || undefined,
+      outlineIds,
     })
     return response.ok({
       success: true,
@@ -55,15 +81,15 @@ export default class ProjectContractsController {
 
   async show({ auth, params, response }: HttpContext) {
     const user = auth.use('api').user!
-    if (!(await this.canView(user.id))) {
-      return response.forbidden({ success: false, message: 'Không có quyền.' })
-    }
     const id = Number(params.id)
     if (!Number.isFinite(id)) {
       return response.badRequest({ success: false, message: 'ID không hợp lệ.' })
     }
     try {
       const row = await ProjectContractService.findById(id)
+      if (!(await this.canViewOne(user.id, row.outline))) {
+        return response.forbidden({ success: false, message: 'Không có quyền.' })
+      }
       return response.ok({
         success: true,
         data: {
@@ -81,13 +107,13 @@ export default class ProjectContractsController {
   /** GET theo thuyết minh */
   async showByOutline({ auth, params, response }: HttpContext) {
     const user = auth.use('api').user!
-    if (!(await this.canView(user.id))) {
-      return response.forbidden({ success: false, message: 'Không có quyền.' })
-    }
     const outlineId = Number(params.outlineId)
     const row = await ProjectContractService.findByOutlineId(outlineId)
     if (!row) {
       return response.notFound({ success: false, message: 'Chưa có dự thảo hợp đồng.' })
+    }
+    if (!(await this.canViewOne(user.id, row.outline))) {
+      return response.forbidden({ success: false, message: 'Không có quyền.' })
     }
     return response.ok({
       success: true,
@@ -260,12 +286,12 @@ export default class ProjectContractsController {
 
   async download({ auth, params, response }: HttpContext) {
     const user = auth.use('api').user!
-    if (!(await this.canView(user.id))) {
-      return response.forbidden({ success: false, message: 'Không có quyền.' })
-    }
     const id = Number(params.id)
     try {
       const { row, filePath } = await ProjectContractService.resolveDownloadPath(id)
+      if (!(await this.canViewOne(user.id, row.outline))) {
+        return response.forbidden({ success: false, message: 'Không có quyền.' })
+      }
       response.header(
         'Content-Disposition',
         `attachment; filename="${encodeURIComponent(row.fileName)}"`

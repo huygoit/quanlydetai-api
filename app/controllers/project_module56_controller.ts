@@ -323,6 +323,17 @@ export default class ProjectModule56Controller {
     return this.run(response, () => ProjectFinalService.listEvalSheetTracking(user.id))
   }
 
+  /** GET — inbox quyết toán PKH / KH-TC */
+  async finalSettlementInbox({ auth, request, response }: HttpContext) {
+    const user = auth.use('api').user!
+    return this.run(response, () =>
+      ProjectFinalService.listSettlementInbox(
+        user.id,
+        String(request.input('status', '') || '')
+      )
+    )
+  }
+
   async finalShow({ auth, params, response }: HttpContext) {
     const user = auth.use('api').user!
     return this.run(response, () => ProjectFinalService.show(Number(params.outlineId), user.id))

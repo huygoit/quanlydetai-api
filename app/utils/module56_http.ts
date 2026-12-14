@@ -85,7 +85,10 @@ const MAP: Record<string, [number, string]> = {
   INVALID_CLASSIFICATION: [422, 'Xếp loại chỉ gồm đạt, cần bổ sung, hoặc không đạt.'],
   MINUTES_INCOMPLETE: [422, 'Biên bản còn thiếu nội dung.'],
   EXPLANATION_MISMATCH: [422, 'Cần giải trình đúng từng kiến nghị của biên bản.'],
-  VARIANCE_UNACK: [422, 'Số quyết toán lệch sổ chi. PKH cần ghi nhận lệch và lý do.'],
+  VARIANCE_UNACK: [
+    422,
+    'Số quyết toán lệch sổ chi. Cần ghi nhận chênh lệch và lý do trước khi duyệt.',
+  ],
   SURPLUS_REQUIRED: [422, 'Cần chọn cách xử lý kinh phí tồn.'],
 }
 

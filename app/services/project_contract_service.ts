@@ -412,11 +412,21 @@ export default class ProjectContractService {
     perPage?: number
     status?: string
     keyword?: string
+    /** Chỉ HĐ thuộc các thuyết minh này (chủ nhiệm / thành viên) */
+    outlineIds?: number[]
   }) {
     const page = filters.page ?? 1
     const perPage = Math.min(filters.perPage ?? 20, 100)
     const q = ProjectContract.query().preload('outline').orderBy('id', 'desc')
     if (filters.status) q.where('status', filters.status)
+    if (filters.outlineIds) {
+      if (!filters.outlineIds.length) {
+        // Không tham gia nhiệm vụ nào → danh sách rỗng
+        q.whereRaw('1 = 0')
+      } else {
+        q.whereIn('project_outline_id', filters.outlineIds)
+      }
+    }
     if (filters.keyword) {
       q.where((b) => {
         b.whereILike('contract_no', `%${filters.keyword}%`).orWhereHas(

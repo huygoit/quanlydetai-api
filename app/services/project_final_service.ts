@@ -173,6 +173,74 @@ export default class ProjectFinalService {
   }
 
   /**
+   * Inbox quyết toán toàn hệ thống — PKH (QT_CHO_PKH) và KH-TC (QT_CHO_TC).
+   * Menu Tài chính «Nhiệm vụ chờ quyết toán».
+   */
+  static async listSettlementInbox(userId: number, statusFilter?: string) {
+    const isPkh = await hasPerm(userId, 'project.contract_manage')
+    const isTc =
+      (await hasPerm(userId, 'project.budget_confirm')) ||
+      (await hasPerm(userId, 'finance.view')) ||
+      (await hasPerm(userId, 'finance.approve'))
+    if (!isPkh && !isTc) throw new Error('FORBIDDEN')
+
+    const pkhAllowed = ['QT_CHO_PKH', 'QT_CHO_TC', 'QT_BS', 'QT_DONE']
+    const tcAllowed = ['QT_CHO_TC', 'QT_BS', 'QT_DONE']
+    const allowed = isPkh ? pkhAllowed : tcAllowed
+    const st = String(statusFilter || '').trim()
+
+    const q = ProjectFinalCase.query()
+      .whereNotNull('settlement_status')
+      .orderBy('id', 'desc')
+    if (st === 'ALL') {
+      q.whereIn('settlement_status', allowed)
+    } else if (st && allowed.includes(st)) {
+      q.where('settlement_status', st)
+    } else {
+      q.where('settlement_status', isPkh ? 'QT_CHO_PKH' : 'QT_CHO_TC')
+    }
+
+    const rows = await q.limit(300)
+    if (!rows.length) return []
+
+    const outlineIds = rows.map((r) => r.projectOutlineId)
+    const outlines = await ProjectOutline.query().whereIn('id', outlineIds)
+    const outlineMap = new Map(outlines.map((o) => [o.id, o]))
+    const contracts = await ProjectContract.query().whereIn('project_outline_id', outlineIds)
+    const contractMap = new Map(contracts.map((c) => [c.projectOutlineId, c]))
+    const ownerIds = [
+      ...new Set(outlines.map((o) => Number(o.ownerId || 0)).filter((id) => id > 0)),
+    ]
+    const owners = ownerIds.length ? await User.query().whereIn('id', ownerIds) : []
+    const ownerMap = new Map(owners.map((u) => [u.id, u.fullName]))
+
+    return rows.map((r) => {
+      const o = outlineMap.get(r.projectOutlineId)
+      const hd = contractMap.get(r.projectOutlineId)
+      const declared = (r.settlementLines || []).reduce(
+        (s, line) => s + Number(line.declaredAmount || 0),
+        0
+      )
+      return {
+        id: r.id,
+        projectOutlineId: r.projectOutlineId,
+        outlineCode: o?.code || null,
+        outlineTitle: o?.title || null,
+        ownerName: o?.ownerId ? ownerMap.get(o.ownerId) || null : null,
+        contractId: hd?.id || o?.activeContractId || null,
+        contractNo: hd?.contractNo || null,
+        executionStatus: o?.executionStatus || null,
+        settlementStatus: r.settlementStatus,
+        declaredAmount: declared,
+        varianceAck: !!r.varianceAck,
+        settlementDate: r.settlementDate?.toISODate?.() ?? null,
+        settlementReturnReason: r.settlementReturnReason || null,
+        updatedAt: iso(r.updatedAt),
+      }
+    })
+  }
+
+  /**
    * Tổng hợp phiếu ĐGCK — PKH (contract_manage) hoặc Thư ký HĐ.
    * Menu «Theo dõi phiếu ĐGCK».
    */
@@ -1200,6 +1268,13 @@ export default class ProjectFinalService {
         })
       }
     } else {
+      // Đồng bộ FE: lệch sổ chi phải ghi nhận trước khi chuyển KH-TC
+      const snap = await budgetSnapshot(outline.id)
+      const mismatch = (row.settlementLines || []).some((line) => {
+        const spent = snap.find((s) => s.code === line.code)?.spent || 0
+        return Number(line.declaredAmount) !== spent
+      })
+      if (mismatch && !row.varianceAck) throw new Error('VARIANCE_UNACK')
       row.settlementStatus = 'QT_CHO_TC'
       row.settlementReturnReason = null
       await NotificationService.pushToPermission('project.budget_confirm', {
@@ -1213,12 +1288,21 @@ export default class ProjectFinalService {
     return this.show(outline.id, userId)
   }
 
+  /**
+   * Ghi nhận chênh lệch khai QT vs sổ chi.
+   * PKH khi QT_CHO_PKH; KH-TC khi QT_CHO_TC (trường hợp vẫn lệch / chưa ack).
+   */
   static async ackVariance(outlineId: number, userId: number, reason: string) {
-    await assertPerm(userId, 'project.contract_manage')
     if (!reason.trim()) throw new Error('REASON_REQUIRED')
     const row = await this.ensure(outlineId)
-    if (!row.settlementStatus || !['QT_CHO_PKH', 'QT_CHO_TC'].includes(row.settlementStatus)) {
+    const st = row.settlementStatus
+    if (!st || !['QT_CHO_PKH', 'QT_CHO_TC'].includes(st)) {
       throw new Error('BAD_STATUS')
+    }
+    if (st === 'QT_CHO_PKH') {
+      await assertPerm(userId, 'project.contract_manage')
+    } else {
+      await assertPerm(userId, 'project.budget_confirm')
     }
     row.varianceAck = true
     row.varianceReason = reason.trim()

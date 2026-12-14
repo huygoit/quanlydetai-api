@@ -126,6 +126,36 @@ export async function taskUserIds(outline: ProjectOutline) {
   return ids
 }
 
+/** Chủ nhiệm hoặc thành viên thuyết minh */
+export async function isOutlineParticipant(userId: number, outline: ProjectOutline) {
+  if (await isCnnv(userId, outline)) return true
+  const ids = await taskUserIds(outline)
+  return ids.has(Number(userId))
+}
+
+/** Id thuyết minh mà user là chủ nhiệm hoặc thành viên */
+export async function outlineIdsParticipatedByUser(userId: number): Promise<number[]> {
+  const uid = Number(userId)
+  const owned = await ProjectOutline.query().where('owner_id', uid).select('id')
+  const ids = new Set<number>()
+  for (const o of owned) {
+    const oid = Number(o.id)
+    if (Number.isFinite(oid) && oid > 0) ids.add(oid)
+  }
+
+  const profile = await ScientificProfile.query().where('user_id', uid).select('id').first()
+  if (profile) {
+    const rows = await ProjectOutlineMember.query()
+      .where('profile_id', profile.id)
+      .select('project_outline_id')
+    for (const row of rows) {
+      const oid = Number(row.projectOutlineId)
+      if (Number.isFinite(oid) && oid > 0) ids.add(oid)
+    }
+  }
+  return [...ids]
+}
+
 export type LineBalance = {
   code: string
   label: string

@@ -21,6 +21,7 @@ import {
   assertReady,
   hasPerm,
   isCnnv,
+  isOutlineParticipant,
   iso,
   loadOutline,
 } from '#services/module56_common'
@@ -34,7 +35,7 @@ export default class ProjectContractFlowService {
   static async detail(contractId: number, userId: number) {
     const row = await ProjectContractService.findById(contractId)
     const outline = row.outline || (await loadOutline(row.projectOutlineId))
-    if (!(await isCnnv(userId, outline)) && !(await this.canViewOffice(userId))) {
+    if (!(await isOutlineParticipant(userId, outline)) && !(await this.canViewOffice(userId))) {
       throw new Error('FORBIDDEN')
     }
     return {
@@ -467,13 +468,16 @@ export default class ProjectContractFlowService {
     await ProjectOutlineService.writeAudit(outline.id, userId, action, prev, status, note ? { note } : undefined)
   }
 
+  /** Văn phòng xem HĐ — không dùng project.view (BASIC/NCV) */
   private static async canViewOffice(userId: number) {
     return (
       (await hasPerm(userId, 'project.contract_manage')) ||
-      (await hasPerm(userId, 'project.view')) ||
       (await hasPerm(userId, 'project.outline_approve')) ||
+      (await hasPerm(userId, 'project.approve')) ||
       (await hasPerm(userId, 'project.contract_publish')) ||
-      (await hasPerm(userId, 'project.budget_confirm'))
+      (await hasPerm(userId, 'project.budget_confirm')) ||
+      (await hasPerm(userId, 'finance.view')) ||
+      (await hasPerm(userId, 'finance.approve'))
     )
   }
 }

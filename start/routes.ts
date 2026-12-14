@@ -1114,6 +1114,7 @@ router
     router.get('/achievements', [ProjectModule56Controller, 'achievements'])
     router.get('/final/my-eval-sheets', [ProjectModule56Controller, 'finalMyEvalSheets'])
     router.get('/final/eval-sheet-tracking', [ProjectModule56Controller, 'finalEvalSheetTracking'])
+    router.get('/final/settlement-inbox', [ProjectModule56Controller, 'finalSettlementInbox'])
     router.get('/final/:outlineId', [ProjectModule56Controller, 'finalShow'])
     router.post('/final/:outlineId/notify', [ProjectModule56Controller, 'finalNotify'])
     router.put('/final/:outlineId/dossier', [ProjectModule56Controller, 'finalDossier'])
