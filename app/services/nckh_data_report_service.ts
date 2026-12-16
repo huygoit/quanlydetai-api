@@ -127,19 +127,38 @@ export default class NckhDataReportService {
     }
 
     if (profileIds.length > 0) {
+      const profileIdSet = new Set(profileIds)
+      // Đếm cả chủ bài và đồng tác giả. Giờ NCKH đã tính phần của đồng tác giả,
+      // nếu chỉ đếm profile_id của bài thì cột loại trống trong khi cột giờ vẫn có số.
       const pubs = await Publication.query()
-        .whereIn('profile_id', profileIds)
-        .select('profileId', 'researchOutputTypeId', 'publishedAt', 'year')
+        .where((q) => {
+          q.whereIn('profile_id', profileIds).orWhereHas('publicationAuthors', (author) => {
+            author.whereIn('profile_id', profileIds)
+          })
+        })
+        .select('id', 'profileId', 'researchOutputTypeId', 'publishedAt', 'year')
+        .preload('publicationAuthors', (author) => {
+          author.whereIn('profile_id', profileIds).select('profileId')
+        })
       for (const pub of pubs) {
-        const pid = pub.profileId != null ? Number(pub.profileId) : null
-        if (pid == null) continue
         if (period && !publicationTrongKhoangKy(pub, period)) continue
-        const row = rowByProfile.get(pid)
-        if (!row) continue
         const typeId =
           pub.researchOutputTypeId != null ? Number(pub.researchOutputTypeId) : null
         if (typeId == null || !leafIdSet.has(typeId)) continue
-        row.counts[String(typeId)] = (row.counts[String(typeId)] || 0) + 1
+        const lienQuan = new Set<number>()
+        if (pub.profileId != null && profileIdSet.has(Number(pub.profileId))) {
+          lienQuan.add(Number(pub.profileId))
+        }
+        for (const author of pub.publicationAuthors) {
+          if (author.profileId != null && profileIdSet.has(Number(author.profileId))) {
+            lienQuan.add(Number(author.profileId))
+          }
+        }
+        for (const pid of lienQuan) {
+          const row = rowByProfile.get(pid)
+          if (!row) continue
+          row.counts[String(typeId)] = (row.counts[String(typeId)] || 0) + 1
+        }
       }
 
       const hoursMap = await KpiEngineService.hoursByProfileForPeriod(period, profileIds)

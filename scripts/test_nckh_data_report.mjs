@@ -225,15 +225,27 @@ async function main() {
     'Cột lá sau filter active khớp selection'
   )
 
-  // SQL expected counts (không lọc ngày = all)
+  // SQL expected counts (không lọc ngày = all). Mỗi hồ sơ trong khoa được tính 1 lần / bài:
+  // chủ bài hoặc đồng tác giả, không cộng trùng nếu vừa là chủ vừa nằm trong danh sách tác giả.
   const expected = await c.query(
     `
-    SELECT p.research_output_type_id AS type_id, COUNT(*)::int AS cnt
-    FROM publications p
-    JOIN scientific_profiles sp ON sp.id = p.profile_id
-    WHERE sp.faculty = $1
-      AND p.research_output_type_id = ANY($2::bigint[])
-    GROUP BY p.research_output_type_id
+    SELECT type_id, COUNT(*)::int AS cnt
+    FROM (
+      SELECT p.id AS pub_id, p.research_output_type_id AS type_id, sp.id AS profile_id
+      FROM publications p
+      JOIN scientific_profiles sp ON sp.id = p.profile_id
+      WHERE sp.faculty = $1
+        AND p.research_output_type_id = ANY($2::bigint[])
+      UNION
+      SELECT p.id, p.research_output_type_id, sp.id
+      FROM publications p
+      JOIN publication_authors pa ON pa.publication_id = p.id
+      JOIN scientific_profiles sp ON sp.id = pa.profile_id
+      WHERE sp.faculty = $1
+        AND pa.profile_id IS NOT NULL
+        AND p.research_output_type_id = ANY($2::bigint[])
+    ) x
+    GROUP BY type_id
   `,
     [faculty, testLeafIds]
   )
@@ -255,20 +267,35 @@ async function main() {
   if (profileIds.length) {
     const pubs = await c.query(
       `
-      SELECT profile_id, research_output_type_id
-      FROM publications
-      WHERE profile_id = ANY($1::bigint[])
-        AND research_output_type_id IS NOT NULL
+      SELECT p.id, p.profile_id, p.research_output_type_id, pa.profile_id AS author_profile_id
+      FROM publications p
+      LEFT JOIN publication_authors pa
+        ON pa.publication_id = p.id
+       AND pa.profile_id = ANY($1::bigint[])
+      WHERE p.research_output_type_id IS NOT NULL
+        AND (
+          p.profile_id = ANY($1::bigint[])
+          OR pa.profile_id IS NOT NULL
+        )
     `,
       [profileIds]
     )
+    const daCong = new Set()
     for (const pub of pubs.rows) {
-      const pid = Number(pub.profile_id)
       const tid = Number(pub.research_output_type_id)
       if (!leafSet.has(tid)) continue
-      const row = countsByProfile.get(pid)
-      if (!row) continue
-      row[String(tid)] = (row[String(tid)] || 0) + 1
+      const lienQuan = new Set()
+      const owner = pub.profile_id != null ? Number(pub.profile_id) : null
+      if (owner != null && countsByProfile.has(owner)) lienQuan.add(owner)
+      const author = pub.author_profile_id != null ? Number(pub.author_profile_id) : null
+      if (author != null && countsByProfile.has(author)) lienQuan.add(author)
+      for (const pid of lienQuan) {
+        const khoa = `${pub.id}:${pid}`
+        if (daCong.has(khoa)) continue
+        daCong.add(khoa)
+        const row = countsByProfile.get(pid)
+        row[String(tid)] = (row[String(tid)] || 0) + 1
+      }
     }
   }
   const totals = {}
