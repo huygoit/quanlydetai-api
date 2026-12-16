@@ -948,6 +948,9 @@ router
     router.post('/:id/withdraw', [ProjectProposalsController, 'withdraw'])
     router.post('/:id/unit-review', [ProjectProposalsController, 'unitReview'])
     router.post('/:id/unit-return', [ProjectProposalsController, 'unitReturn'])
+    router.post('/:id/mark-valid', [ProjectProposalsController, 'markValid'])
+    router.post('/:id/request-supplement', [ProjectProposalsController, 'requestSupplement'])
+    router.post('/:id/reject-by-pkh', [ProjectProposalsController, 'rejectByPkh'])
     router.post('/:id/resubmit-to-pkh', [ProjectProposalsController, 'resubmitToPkh'])
     router.post('/:id/submit-council-adjustment', [
       ProjectProposalsController,

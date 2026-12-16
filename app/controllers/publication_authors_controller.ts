@@ -21,6 +21,15 @@ import { mapPublicationAuthorToApi } from '#utils/publication_author_api'
 
 const OTHER_UNIT_LABEL = 'Other Organization (Đơn vị khác)'
 const LEGACY_OTHER_UNIT_LABEL = 'Đơn vị khác'
+const OTHER_UNIT_NAME_PREFIX = '__OTHER_NAME__:'
+
+function laTenDonViKhac(value: string) {
+  return (
+    value === OTHER_UNIT_LABEL ||
+    value === LEGACY_OTHER_UNIT_LABEL ||
+    value.startsWith(OTHER_UNIT_NAME_PREFIX)
+  )
+}
 
 function deriveAffiliationTypeFromUnits(units: string[] | undefined): 'UDN_ONLY' | 'MIXED' | 'OUTSIDE' | null {
   const picked = Array.isArray(units)
@@ -33,8 +42,8 @@ function deriveAffiliationTypeFromUnits(units: string[] | undefined): 'UDN_ONLY'
       )
     : []
   if (picked.length === 0) return null
-  const hasOutside = picked.includes(OTHER_UNIT_LABEL) || picked.includes(LEGACY_OTHER_UNIT_LABEL)
-  const hasUdn = picked.some((v) => v !== OTHER_UNIT_LABEL && v !== LEGACY_OTHER_UNIT_LABEL)
+  const hasOutside = picked.some((v) => laTenDonViKhac(v))
+  const hasUdn = picked.some((v) => !laTenDonViKhac(v))
   if (hasOutside && hasUdn) return 'MIXED'
   if (hasOutside) return 'OUTSIDE'
   return 'UDN_ONLY'

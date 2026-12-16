@@ -41,6 +41,15 @@ const LEVEL_LABELS: Record<string, string> = {
   NHA_NUOC: 'Cấp Nhà nước',
 }
 
+/** Cấp hiển thị: loại quy trình (QT-I…) nếu có, không thì nhãn cấp cũ */
+function nhanCapDeTai(p: ProjectProposal): string {
+  const loai = p.projectProcessType
+  if (loai?.code || loai?.name) {
+    return `${loai.code ?? ''} ${loai.name ?? ''}`.trim()
+  }
+  return LEVEL_LABELS[p.level] ?? p.level ?? ''
+}
+
 /** Map type thông báo sang type dashboard (INFO, WARNING, DEADLINE, SYSTEM, SUCCESS, ERROR) */
 function notificationTypeForDashboard(type: string): string {
   const map: Record<string, string> = {
@@ -615,12 +624,14 @@ export default class HomeController {
     }
     const list = await ProjectProposal.query()
       .whereIn('status', ['SUBMITTED', 'CHO_PKH'])
+      .preload('projectProcessType')
       .orderBy('updated_at', 'desc')
       .limit(20)
     const data = list.map((p) => ({
       id: p.id,
       code: p.code,
       title: p.title,
+      level: nhanCapDeTai(p),
       ownerName: p.ownerName,
       ownerUnit: p.ownerUnit,
       status: p.status,
@@ -644,12 +655,14 @@ export default class HomeController {
     }
     const list = await ProjectProposal.query()
       .where('status', 'APPROVED')
+      .preload('projectProcessType')
       .orderBy('updated_at', 'desc')
       .limit(5)
     const data = list.map((p) => ({
       id: p.id,
       code: p.code,
       title: p.title,
+      level: nhanCapDeTai(p),
       ownerName: p.ownerName,
       expectedProgress: 70,
       actualProgress: 35,

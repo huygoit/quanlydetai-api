@@ -50,8 +50,10 @@ function loaiCoQuan(units: string[] | undefined) {
     ? Array.from(new Set(units.map((v) => String(v ?? '').trim()).filter((v) => v.length > 0)))
     : []
   if (picked.length === 0) return null
-  const coNgoai = picked.includes(NHAN_NGOAI) || picked.includes(NHAN_NGOAI_CU)
-  const coUdn = picked.some((v) => v !== NHAN_NGOAI && v !== NHAN_NGOAI_CU)
+  const laNgoai = (v: string) =>
+    v === NHAN_NGOAI || v === NHAN_NGOAI_CU || v.startsWith('__OTHER_NAME__:')
+  const coNgoai = picked.some((v) => laNgoai(v))
+  const coUdn = picked.some((v) => !laNgoai(v))
   if (coNgoai && coUdn) return 'MIXED' as const
   if (coNgoai) return 'OUTSIDE' as const
   return 'UDN_ONLY' as const

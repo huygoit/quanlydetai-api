@@ -234,19 +234,20 @@ export default class ProjectProposal extends BaseModel {
   declare members: HasMany<typeof ProjectProposalMember>
 
   /**
-   * Sinh mã đề xuất: ĐT-{year}-{sequence 3 chữ số}
+   * Sinh mã đề xuất: ĐT-{year}-{số thứ tự 3 chữ số}.
+   * Bỏ qua mã không phải số (SEED, NaN) để không lấy nhầm hồ sơ mới nhất theo id.
    */
   static async generateCode(year: number): Promise<string> {
-    const last = await ProjectProposal.query()
+    const rows = await ProjectProposal.query()
       .where('code', 'like', `ĐT-${year}-%`)
-      .orderBy('id', 'desc')
-      .first()
-    let seq = 1
-    if (last) {
-      const parts = last.code.split('-')
-      const lastSeq = parseInt(parts[2] || '0', 10)
-      seq = lastSeq + 1
+      .select('code')
+    let max = 0
+    for (const row of rows) {
+      const phanSo = row.code.split('-').pop() ?? ''
+      if (!/^\d+$/.test(phanSo)) continue
+      const n = Number(phanSo)
+      if (n > max) max = n
     }
-    return `ĐT-${year}-${String(seq).padStart(3, '0')}`
+    return `ĐT-${year}-${String(max + 1).padStart(3, '0')}`
   }
 }
